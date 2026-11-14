@@ -609,38 +609,61 @@ fn decode_data_url(data: &str) -> Result<Vec<u8>, String> {
 ///
 /// 两者都是一次性抓帧，**不冻结实时画面**——符合透明覆盖层的前提，
 /// 只有「冻结」会主动把这一帧"焊死"在画布上继续写。
+///
+/// `exclude_ink`：黑板态的截图要抓的是**电脑屏幕**，不是批注层自己
+/// （A萌菌 11-14 issue #3）。黑板态 `#bbBg` 是一整块不透明底色，而
+/// `win32::capture_screen()` 用 `BitBlt(GetDC(0))` 拍的是 DWM 合成后的桌面，
+/// ink 全屏盖在最上面 ⇒ 不排除就只能拍到灰绿黑板，底下的 PPT / 桌面一点不露。
+///
+/// 排除走 `WDA_EXCLUDEFROMCAPTURE`（Win10 2004+）：窗口在**屏幕上照常显示**
+/// （框选覆盖层还要收指针），只是不进捕获面；老系统不支持则临时 hide 兜底。
+/// 无论抓屏成功与否都必须成对恢复，否则工具栏/批注层会一直从截图里消失。
 #[tauri::command]
-fn capture_screen(app: tauri::AppHandle) -> Result<String, String> {
+fn capture_screen(app: tauri::AppHandle, exclude_ink: Option<bool>) -> Result<String, String> {
     #[cfg(windows)]
     {
-        // 抓屏前先把「工具栏」从采集里排除——否则冻结的底图 / 截图里
-        // 会焊着一条工具栏。优先用 WDA_EXCLUDEFROMCAPTURE（不闪屏），
-        // 老系统不支持就临时隐藏窗口兜底。
-        let dock_hwnd = app
-            .get_webview_window("dock")
-            .and_then(|w| w.hwnd().ok())
-            .map(|h| h.0 as isize);
-        let mut hidden_fallback = false;
-        if let Some(h) = dock_hwnd {
-            if !win32::exclude_from_capture(h) {
-                if let Some(w) = app.get_webview_window("dock") {
-                    let _ = w.hide();
-                    hidden_fallback = true;
-                }
+        // 1) 收集本次要从捕获面里排除的窗口（label + HWND）。
+        //    dock 永远排除（冻结底图 / 截图里不该焊着一条工具栏）；
+        //    只有黑板态的「添加新截图 / 截图保存」才额外排除 ink。
+        let mut targets: Vec<(&str, isize)> = Vec::new();
+        let hwnd_of = |label: &str| -> Option<isize> {
+            app.get_webview_window(label)
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0 as isize)
+        };
+        if let Some(h) = hwnd_of("dock") {
+            targets.push(("dock", h));
+        }
+        if exclude_ink.unwrap_or(false) {
+            if let Some(h) = hwnd_of("ink") {
+                targets.push(("ink", h));
             }
         }
-        // 给合成器一帧时间让改动生效，否则可能仍然抓到工具栏
-        std::thread::sleep(std::time::Duration::from_millis(40));
 
+        // 2) WDA 优先（不闪屏）；失败才降级为临时隐藏窗口。
+        let mut hidden_fallback: Vec<(&str, isize, bool)> = Vec::new();
+        for (label, hwnd) in targets {
+            let wda_ok = win32::exclude_from_capture(hwnd);
+            if !wda_ok {
+                if let Some(w) = app.get_webview_window(label) {
+                    let _ = w.hide();
+                }
+            }
+            hidden_fallback.push((label, hwnd, !wda_ok));
+        }
+
+        // 给 DWM 一帧时间让改动生效，否则可能仍然抓到被排除的窗口
+        std::thread::sleep(std::time::Duration::from_millis(40));
         let shot = win32::capture_screen();
 
-        if let Some(h) = dock_hwnd {
-            if hidden_fallback {
-                if let Some(w) = app.get_webview_window("dock") {
+        // 3) 还原：hide 过的 show 回来，WDA 过的清回 WDA_NONE
+        for (label, hwnd, did_hide) in hidden_fallback {
+            if did_hide {
+                if let Some(w) = app.get_webview_window(label) {
                     let _ = w.show();
                 }
             } else {
-                win32::include_in_capture(h);
+                win32::include_in_capture(hwnd);
             }
         }
 
@@ -653,7 +676,7 @@ fn capture_screen(app: tauri::AppHandle) -> Result<String, String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = app;
+        let _ = (app, exclude_ink);
         Err("该命令仅支持 Windows".to_string())
     }
 }

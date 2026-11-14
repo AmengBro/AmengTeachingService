@@ -78,6 +78,21 @@ listen("blackboard-state", (event) => {
   if (active) {
     applyToolPenetration(current);
     invoke("clear_ink_hole").catch(() => {});
+  } else {
+    // 🔴 退出黑板要按**当前工具**重新下发穿透（A萌菌 11-14 issue #1）。
+    //    进黑板那一下 applyToolPenetration() 把穿透强制关了，退出分支以前什么都不做
+    //    ⇒ 明明工具栏还停在「选择」，批注层却收不到点击、悬浮球也一直是非穿透样式。
+    //    这里刻意**不**调 applyToolPenetration()：它末尾的 render() 会多发一次
+    //    fire-and-forget 的 fit_dock，与 applyDockBottom 的归位抢时序（实测工具栏
+    //    会停在底部居中）。只做「下发 + 记账 + 广播 + 重挖洞」四件轻量事。
+    //    ink 侧 exitBlackboard 也会 setThrough(bbPrevThrough)，两者正常路径同值；
+    //    若用户在黑板里换过工具，以这里的「当前工具语义」为最终状态。
+    const passThrough = current === "select";
+    clickThrough = passThrough;
+    orb.classList.toggle("through", clickThrough);
+    invoke("set_click_through", { enable: passThrough }).catch(() => {});
+    emit("click-through", passThrough).catch(() => {});
+    syncHole();
   }
 
   // 🔴 刻意**不**自动切工具（2026-10-10 改）：

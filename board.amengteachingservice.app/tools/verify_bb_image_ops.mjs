@@ -1,12 +1,13 @@
 /**
  * verify_bb_image_ops.mjs —— 黑板「多图片操作」M1 的静态结构探针（2026-11-14）。
  *
- * 覆盖 PLAN-无边黑板与多图片.md 的 M1.1 / M1.2 / M1.3：
- *   · 选中贴图浮条：删除 / 复制（11-14 晚移除冗余的「置于顶层」）
+ * 覆盖 PLAN-无边黑板与多图片.md 的 M1.1 / M1.2 / M1.3 + 11-14 三个 issue：
+ *   · 选中贴图浮条：删除 / 复制 / **手动**置于顶层（点中不自动抬层）
  *   · 删除两步确认（原地换按钮，不弹系统对话框）
  *   · bbImages 的 item 存 dataUrl，复制才有原始数据可用
  *   · 显隐跟「黑板态 + 选择形态 + 选中图」同步
  *   · 黑板底栏 + 浮条与 dock 工具栏同款浅色亚克力 / 四态画笔 / 44px 热区
+ *   · #1 退出黑板按当前工具恢复穿透；#2 置顶改回手动；#3 截图抓电脑屏幕而非 ink 层
  *
  * ⚠️ 这是**静态/结构**探针：它证明代码骨架与联动关系，不替代真机点按验证。
  *    运行期手感（300% 缩放热区、贴图上方的浮条会不会压住手柄）仍需真机复验。
@@ -39,7 +40,7 @@ t("A1  #bbToolbar 容器存在", hasHtml(/<div id="bbToolbar"/));
 t("A2  初始 data-confirm=0", hasHtml(/<div id="bbToolbar" data-confirm="0">/));
 t("A3  删除按钮 data-act=delete", hasHtml(/data-act="delete"/));
 t("A4  复制按钮 data-act=copy", hasHtml(/data-act="copy"/));
-t("A5  🔴 不再有置顶按钮（选中即自动置顶，按钮纯冗余）", !hasHtml(/data-act="front"/));
+t("A5  🔴 置顶按钮保留（手动置顶；上一轮误删已恢复）", hasHtml(/data-act="front"/));
 t("A6  确认删除 data-act=confirm-delete", hasHtml(/data-act="confirm-delete"/));
 t("A7  取消删除 data-act=cancel-delete", hasHtml(/data-act="cancel-delete"/));
 t("A8  .bbTbBtn 与 #bbExit/#bbSave 共用同一视觉基类",
@@ -108,10 +109,11 @@ t("B21 退出黑板时收起浮条并重置确认",
 t("B22 abort 同时清拖拽与缩放会话", /bbDrag = null;[\s\S]{0,400}?bbResize = null;/.test(js));
 t("B23 点击处理用 closest 找按钮（SVG 图标也能命中）",
   has(/e\.target\.closest\("button\[data-act\]"\)/));
-t("B24 不再有置顶按钮的点击分支", !has(/act === "front"/) && !has(/bringBbImageToFront\(bbSelected\)/));
+t("B24 浮条「置于顶层」有点击分支，且只作用于选中图",
+  has(/act === "front"/) && has(/bringBbImageToFront\(bbSelected\)/));
 t("B25 确认删除才真删", has(/deleteBbImage\(bbSelected\)/));
-t("B26 点中图片即自动置顶（所以不需要按钮）",
-  /function startBbDrag\(item, e\)[\s\S]{0,300}?bringBbImageToFront\(item\)/.test(js));
+t("B26 🔴 startBbDrag 不再点中即自动置顶（issue #2）",
+  !/function startBbDrag\(item, e\)[\s\S]{0,300}?bringBbImageToFront\(item\)/.test(js));
 t("B27 底栏整条显隐走 setBbBarVisible（容器 class，不再逐个按钮设 display）",
   has(/setBbBarVisible\(true\)/) && has(/setBbBarVisible\(false\)/)
   && /bbBarLeft\.classList\.toggle\("on", on\)[\s\S]{0,140}?bbBarRight\.classList\.toggle\("on", on\)/.test(js));
@@ -171,14 +173,15 @@ t("C19 compositeBlackboard 支持 withImages 开关",
   has(/function compositeBlackboard\(withImages = true\)/)
   && /function compositeBlackboard[\s\S]{0,500}?if \(withImages\)[\s\S]{0,200}?for \(const it of bbImages\)/.test(js));
 t("C20 截图保存：抓屏前藏底栏/浮条/手柄",
-  /function saveBlackboardScreenshot[\s\S]{0,420}?setBbBarVisible\(false\)[\s\S]{0,220}?bbToolbar\.classList\.remove\("on"\)[\s\S]{0,160}?bbHandles\.classList\.remove\("on"\)/.test(js));
+  /function saveBlackboardScreenshot[\s\S]{0,1600}?setBbBarVisible\(false\)[\s\S]{0,220}?bbToolbar\.classList\.remove\("on"\)[\s\S]{0,160}?bbHandles\.classList\.remove\("on"\)/.test(js));
 t("C21 截图保存：finally 一定恢复底栏与浮条",
-  /function saveBlackboardScreenshot[\s\S]{0,1400}?finally\s*\{[\s\S]{0,200}?setBbBarVisible\(true\)[\s\S]{0,120}?renderBbHandles\(\)/.test(js));
-t("C22 截图保存直接落屏帧，不叠 canvas（避免笔迹画两遍）",
-  /const url = await invoke\("capture_screen"\);\s*const path = await invoke\("save_screenshot", \{ data: url\.split\(","\)\[1\] \}\)/.test(js));
+  /function saveBlackboardScreenshot[\s\S]{0,2400}?finally\s*\{[\s\S]{0,200}?setBbBarVisible\(true\)[\s\S]{0,120}?renderBbHandles\(\)/.test(js));
+t("C22 截图保存直接落电脑屏帧，不叠 canvas",
+  /const url = await invoke\("capture_screen", \{ excludeInk: true \}\);\s*const path = await invoke\("save_screenshot", \{ data: url\.split\(","\)\[1\] \}\)/.test(js)
+  && !/function saveBlackboardScreenshot[\s\S]{0,2400}?compositeScreenshot/.test(js));
 t("C23 框选抓帧前藏底栏、finishCapture 还原（按钮不入镜）",
-  /function beginCapture[\s\S]{0,420}?if \(blackboard\) setBbBarVisible\(false\)/.test(js)
-  && /function finishCapture[\s\S]{0,240}?if \(blackboard\) setBbBarVisible\(true\)/.test(js));
+  /function beginCapture[\s\S]{0,2000}?if \(blackboard\) setBbBarVisible\(false\)/.test(js)
+  && /function finishCapture[\s\S]{0,800}?if \(blackboard\) setBbBarVisible\(true\)/.test(js));
 t("C24 点外部 / Esc 收起 ^ 菜单",
   /window\.addEventListener\("pointerdown"[\s\S]{0,260}?bbSaveGroup\.contains\(e\.target\)[\s\S]{0,120}?closeBbSaveMenu\(\)/.test(js)
   && /e\.key === "Escape"\) closeBbSaveMenu\(\)/.test(js));
@@ -186,6 +189,40 @@ t("C25 底栏胶囊必须用双类选择器（防被后面的 .bbTbBtn 反向刷
   hasHtml(/\.bbTbBtn\.bbBarBtn\s*\{[\s\S]{0,420}?background:\s*var\(--surface\)/)
   && hasHtml(/\.bbTbBtn\.bbBarBtn:hover/)
   && !/\n\s*\.bbBarBtn\s*\{/.test(html));
+
+console.log("== E. 11-14 issue #1 / #2 / #3 ==");
+t("E1  setThrough 同步记账 throughOn（在第一个 await 之前）",
+  /async function setThrough\(on\) \{[\s\S]{0,900}?throughOn = on;[\s\S]{0,300}?await invoke\("set_click_through"/.test(js));
+t("E2  insertShot 先 await finishCapture 再发 screenshot-insert",
+  /async function insertShot\(\)[\s\S]{0,1600}?await finishCapture\(\);[\s\S]{0,300}?emit\("screenshot-insert"/.test(js));
+t("E3  取消 / 保存 / 抓屏失败三条还原链都 await finishCapture",
+  /function cancelCapture[\s\S]{0,400}?await finishCapture\(\)/.test(js)
+  && /function saveShotAndClose[\s\S]{0,2400}?await finishCapture\(\)/.test(js)
+  && /function beginCapture[\s\S]{0,2400}?await finishCapture\(\)/.test(js));
+t("E4  dock.js 退出黑板按当前工具重发穿透 + 广播",
+  /listen\("blackboard-state"[\s\S]{0,3000}?const passThrough = current === "select"/.test(dockJs)
+  && /listen\("blackboard-state"[\s\S]{0,3000}?emit\("click-through", passThrough\)/.test(dockJs));
+t("E5  Rust capture_screen 支持 exclude_ink 且把 ink 窗口纳入排除",
+  /fn capture_screen\(app: tauri::AppHandle, exclude_ink: Option<bool>\)/.test(rust)
+  && /exclude_ink\.unwrap_or\(false\)/.test(rust)
+  && /fn capture_screen[\s\S]{0,3000}?hwnd_of\("ink"\)/.test(rust));
+t("E6  WDA / hide 两条排除路径都成对还原",
+  /for \(label, hwnd, did_hide\) in hidden_fallback[\s\S]{0,700}?\.show\(\)[\s\S]{0,300}?win32::include_in_capture\(hwnd\)/.test(rust));
+t("E7  黑板态框选同时做「透视 + excludeInk」，抓的是电脑屏幕",
+  /const peek = blackboard && mode === "shot"/.test(js)
+  && /if \(peek\) setBbPeek\(true\)/.test(js)
+  && /capShotUrl = await invoke\("capture_screen", \{ excludeInk: peek \}\)/.test(js));
+t("E8  框选浮条「保存」在黑板态不叠批注层（笔迹不会错位焊到屏幕上）",
+  /const url = await invoke\("capture_screen", \{ excludeInk: blackboard \}\)/.test(js)
+  && /const dataUrl = blackboard \? url : await compositeScreenshot\(url\)/.test(js));
+t("E9  冻结 / 自动冻结仍抓含 ink 的桌面合成帧（语义未被误改）",
+  (js.match(/await invoke\("capture_screen"\)/g) || []).length === 2);
+t("E10 ink.html 有 bbPeek 透视规则且用 visibility:hidden",
+  /body\.bbPeek #bbBg/.test(html) && /body\.bbPeek #ink/.test(html)
+  && /body\.bbPeek #freezeTag \{ visibility: hidden !important; \}/.test(html));
+t("E11 setBbPeek 只切 body class，且 finishCapture 对称关闭",
+  /function setBbPeek\(on\) \{\s*document\.body\.classList\.toggle\("bbPeek", on\);\s*\}/.test(js)
+  && /async function finishCapture\(\)[\s\S]{0,400}?setBbPeek\(false\)/.test(js));
 
 console.log("== D. 语法 ==");
 let syntaxOk = true, syntaxErr = "";

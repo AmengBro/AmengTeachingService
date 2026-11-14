@@ -1078,6 +1078,14 @@ function notifyPanelsCollapse() {
 
 /** 切换穿透：冻结时关掉（才能往画面上写），解冻后恢复。 */
 async function setThrough(on) {
+  // 🔴 必须**同步**记账，不能只等 emit 的异步回执（A萌菌 11-14 issue #1）。
+  //    throughOn 原本只在 listen("click-through") 回调里更新，而本函数先
+  //    await invoke(...) 再 await emit(...)，比直接 emit 慢一个 IPC 往返。
+  //    insertShot() 里 finishCapture() 不 await 就紧跟着 emit("screenshot-insert")
+  //    ⇒ enterBlackboard() 读到的 bbPrevThrough 还是框选期间的 false，
+  //      退出黑板就 setThrough(false)，表现＝「明明是穿透模式，退出后却穿不透」。
+  //    放在第一个 await 之前，调用方读到的永远是这次调用的目标值。
+  throughOn = on;
   try {
     await invoke("set_click_through", { enable: on });
     await emit("click-through", on);
@@ -1424,20 +1432,22 @@ function hideCaptureOverlay() {
   capShotUrl = null;
 }
 
-/** 退出框选并还原穿透态。 */
-function finishCapture() {
+/** 退出框选并还原穿透态（async：调用方必须 await，见 setThrough 的同步记账说明）。 */
+async function finishCapture() {
   hideCaptureOverlay();
-  setThrough(capPrevThrough);
-  // 黑板底栏属于 ink 窗口：capture_screen 只排除 dock，抓帧前被临时藏起来了，
-  // 框选结束必须还原（否则插完图整条底栏都不见了）。
+  // 黑板「透视」是 beginCapture 开的，取消 / 插入 / 保存 / Esc 都从这里对称关掉
+  setBbPeek(false);
+  await setThrough(capPrevThrough);
+  // 黑板底栏属于 ink 窗口：抓帧前被临时藏起来了，框选结束必须还原
+  // （否则插完图整条底栏都不见了）。
   if (blackboard) setBbBarVisible(true);
 }
 
 /** 「取消」按钮 / Esc / pointercancel 共用：退出且不做任何事。 */
-function cancelCapture() {
+async function cancelCapture() {
   if (!captureMode) return;
   const mode = captureMode;
-  finishCapture();
+  await finishCapture();
   // 只有 AI 模式在等回执；截图模式的取消不需要通知任何人
   if (mode === "ai") emit("ai-capture-result", { cancel: true }).catch(() => {});
 }
@@ -1449,17 +1459,24 @@ async function beginCapture(mode) {
   capPrevThrough = throughOn;
   capSel = null;
   capDrag = null;
-  // 🔴 黑板底栏在 ink 窗口里，而 capture_screen 只把 dock 排除出采集。
+  // 🔴 黑板底栏在 ink 窗口里，而 capture_screen 默认只把 dock 排除出采集。
   //    不藏的话这一排按钮会被焊进选区底图，点「插入」就变成"图里长着按钮"；
   //    截图期间遮罩 z=10 盖满整屏，本来也不该让底栏还能被点到。
   //    还原统一交给 finishCapture()（取消 / 插入 / 保存 / Esc 都会走它）。
   if (blackboard) setBbBarVisible(false);
+  // 🔴 黑板态【添加新截图】：要抓的是**电脑屏幕**，不是黑板自己（11-14 issue #3）。
+  //    两层一起做：① 视觉上 peek —— 黑板底色 / 贴图 / 笔迹临时让位，露出底下
+  //    的 PPT / 桌面，用户框选时「看到什么就抓到什么」；② 像素上 excludeInk ——
+  //    Rust 用 WDA_EXCLUDEFROMCAPTURE 把整个 ink 窗口从捕获面剔除，连框选覆盖层
+  //    和底栏都不可能入镜。ink 窗口本身不隐藏，覆盖层还要收指针事件。
+  const peek = blackboard && mode === "shot";
+  if (peek) setBbPeek(true);
   try {
     await setThrough(false);
-    capShotUrl = await invoke("capture_screen");
+    capShotUrl = await invoke("capture_screen", { excludeInk: peek });
   } catch (err) {
     console.error("[ink] 框选准备失败", err);
-    finishCapture();
+    await finishCapture();
     if (mode === "ai") emit("ai-capture-result", { cancel: true }).catch(() => {});
     return;
   }
@@ -1477,8 +1494,10 @@ listen("request-screenshot", () => beginCapture("shot"));
  * 与 dock 之前点「截图」立刻执行的那段完全一致，只是改成点按钮才触发。
  *
  * ⚠️ 抓屏前必须先把遮罩 / 选区 / 浮条藏起来：`#captureOverlay` 属于**批注层窗口**，
- *    而 `capture_screen` 只把**工具栏**排除出采集、不排除批注层——不藏的话那条
+ *    普通态 `capture_screen` 只把**工具栏**排除出采集、不排除批注层——不藏的话那条
  *    绿色选框、八个手柄和三个按钮会被一起拍进图里。
+ *    黑板态走 `excludeInk: true`，整个 ink 窗口都被 WDA 排除，抓到的是纯电脑屏幕，
+ *    因此**不能再叠批注层 canvas**（否则黑板笔迹会错位焊到底层 PPT / 桌面上）。
  */
 async function saveShotAndClose() {
   if (captureMode !== "shot") return;
@@ -1489,15 +1508,15 @@ async function saveShotAndClose() {
   // 等合成器把「隐藏」生效；capture_screen 内部还会再等 40ms，这里 60ms 已足够
   await new Promise((r) => setTimeout(r, 60));
   try {
-    const url = await invoke("capture_screen");
-    const dataUrl = await compositeScreenshot(url);
+    const url = await invoke("capture_screen", { excludeInk: blackboard });
+    const dataUrl = blackboard ? url : await compositeScreenshot(url);
     const data = dataUrl.split(",")[1];
     const path = await invoke("save_screenshot", { data });
     console.log("[ink] 截图已保存 →", path);
   } catch (err) {
     console.error("[ink] 截图保存失败", err);
   }
-  finishCapture();
+  await finishCapture();
 }
 
 /**
@@ -1514,11 +1533,10 @@ async function insertShot() {
   } catch (err) {
     console.error("[ink] 插入裁剪失败", err);
   }
-  // 🔴 顺序要紧：先退出框选（内部会「还原穿透态」），再把图片发给黑板。
-  //    反过来的话，黑板那边紧跟着的 setThrough(false) 先落地，
-  //    随后 finishCapture 的 setThrough(prev) 又把它改回「穿透」——
-  //    表现就是「进了黑板却写不了字、点什么都穿到底下的窗口」。
-  finishCapture();
+  // 🔴 顺序要紧：先**await** 退出框选（内部还原穿透态并同步记账 throughOn），
+  //    再把图片发给黑板。反过来 / 不 await 的话，enterBlackboard() 读到的
+  //    bbPrevThrough 是框选期间的旧值，退出黑板就恢复错穿透态（issue #1）。
+  await finishCapture();
   if (!dataUrl) return;
   emit("screenshot-insert", { dataUrl }).catch(() => {});
   invoke("js_log", {
@@ -1679,6 +1697,18 @@ function setBbBarVisible(on) {
   if (!on) closeBbSaveMenu();
 }
 
+/**
+ * 黑板「透视」：框选电脑屏幕期间，把黑板自己的视觉层临时藏起来。
+ *
+ * 只藏 DOM，**不隐藏 ink 窗口** —— 框选覆盖层 `#captureOverlay` 还要收指针事件。
+ * 笔迹 canvas 用的是 visibility:hidden（不是 display:none），位图数据还在，
+ * 恢复后所见即原样；配合 Rust 侧 `excludeInk` 的 WDA 排除，做到「看到 = 抓到」。
+ * 由 beginCapture 开、finishCapture 关，取消 / 插入 / 保存 / Esc 全走同一条还原链。
+ */
+function setBbPeek(on) {
+  document.body.classList.toggle("bbPeek", on);
+}
+
 /** ^ 是「保存方式」专用展开位，不是通用「更多」（PLAN §1.3 / 待拍板 #8）。 */
 function closeBbSaveMenu() {
   bbSaveMenu.classList.remove("on");
@@ -1807,7 +1837,9 @@ function onBbDragEnd(e) {
  */
 function startBbDrag(item, e) {
   if (bbDrag) return;
-  bringBbImageToFront(item);
+  // 🔴 点中图片**不再自动置顶**（A萌菌 11-14）：选中只改 bbSelected / 手柄 / 浮条，
+  //    bbImages 的层序保持原样；抬层只由浮条的「置于顶层」按钮手动触发。
+  //    自动置顶会让「只是点一下看看」也悄悄改变叠放顺序，破坏课堂上的版面。
   const el = item.el;
   bbDrag = {
     el,
@@ -1959,9 +1991,12 @@ bbToolbar.addEventListener("click", (e) => {
   } else if (act === "copy") {
     resetBbConfirm();
     copyBbImage(bbSelected);
+  } else if (act === "front") {
+    resetBbConfirm();
+    bringBbImageToFront(bbSelected);
+    renderBbHandles();
   }
-  // 🔴 没有「置于顶层」分支：startBbDrag() 里点中图片即 bringBbImageToFront(item)，
-  //    选中就自动置顶，再放一个按钮是纯冗余（A萌菌 11-14 真机反馈）。
+  // 「置于顶层」是**唯一**改层序的入口（手动），点中 / 拖动图片都不动层序。
 });
 
 /**
@@ -2094,8 +2129,10 @@ function addBbImage(dataUrl, layoutFn = layoutBbImage) {
  * 坑二：**冻结态要关掉** —— 冻结底图（#bg）与黑板底色（#bbBg）同为 z-index 0，
  *       冻结那张屏幕快照会正好垫在黑板底下、由半透明处透出来，语义上也矛盾
  *       （黑板是自绘背景，不该压着一张屏幕快照）。
- * 坑三：穿透还原由调用方（insertShot）先做完 —— 那边 finishCapture 会 setThrough(prev)，
- *       本函数再 setThrough(false)，最后一次调用必须是本函数，否则黑板进不去可写态。
+ * 坑三：进入前必须已经由调用方（insertShot → await finishCapture）还原穿透态，
+ *       本函数读到的 bbPrevThrough 才是「进黑板之前的真实状态」。
+ *       setThrough() 现在会**同步**记账 throughOn，所以不再依赖 emit 回执的到达顺序；
+ *       本函数最后 setThrough(false) 关穿透，让黑板进入可写态。
  */
 async function enterBlackboard() {
   if (blackboard) return;
@@ -2153,9 +2190,13 @@ async function exitBlackboard() {
   active = null;
   hideEraserCursor();
   redraw();
-  await setThrough(bbPrevThrough);
+  // 退出必须按「进黑板之前」的穿透态还原；日志打实际值，真机可直接核对（issue #1）。
+  const restoredThrough = bbPrevThrough;
+  await setThrough(restoredThrough);
   emit("blackboard-state", false).catch(() => {});
-  invoke("js_log", { msg: "[ink] 退出黑板模式（图片与笔迹已清空，穿透态已还原）" }).catch(() => {});
+  invoke("js_log", {
+    msg: `[ink] 退出黑板模式（图片与笔迹已清空，穿透还原 bbPrevThrough=${restoredThrough}, throughOn=${throughOn}）`,
+  }).catch(() => {});
 }
 
 /**
@@ -2198,10 +2239,16 @@ async function saveBlackboard(withImages = true) {
 }
 
 /**
- * 「截图保存」：所见即所得 —— 抓一帧真实屏幕直接落盘。
- * 屏幕底图里已经有黑板底色 / 贴图 / 笔迹，所以**不再叠 canvas**（叠了等于笔迹画两遍）。
- * 🔴 底栏、浮条、手柄都在 ink 窗口，capture_screen 只排除 dock ⇒ 抓帧前必须全藏，
- *    等合成器一帧生效（Rust 内部还会再等 40ms，这里 60ms 足够）。
+ * 「截图保存」：抓一帧**电脑屏幕**直接落盘（A萌菌 11-14 issue #3）。
+ *
+ * 黑板态 ink 全屏盖着不透明底色，按「所见即所得」抓屏只会得到灰绿黑板 ——
+ * 用户要的是底下的 PPT / 桌面。所以走 `excludeInk: true`：Rust 用
+ * WDA_EXCLUDEFROMCAPTURE 把整个 ink 窗口从捕获面剔除，抓到的帧里既没有黑板
+ * 底色 / 贴图 / 笔迹，也没有底栏 / 浮条 / 手柄 ⇒ **不再叠 canvas**
+ * （叠了等于把黑板内容又混回电脑屏幕里）。
+ *
+ * WDA 只影响捕获面、屏幕上 ink 照常显示（不会闪屏）；下面的显式隐藏是
+ * 老系统降级 hide 路径的兜底，也顺手保证抓帧瞬间按钮点不到。
  */
 async function saveBlackboardScreenshot() {
   if (!blackboard) return;
@@ -2211,9 +2258,9 @@ async function saveBlackboardScreenshot() {
   bbHandles.classList.remove("on");
   try {
     await new Promise((r) => setTimeout(r, 60));
-    const url = await invoke("capture_screen");
+    const url = await invoke("capture_screen", { excludeInk: true });
     const path = await invoke("save_screenshot", { data: url.split(",")[1] });
-    invoke("js_log", { msg: `[ink] 截图保存（所见即所得）→ ${path}` }).catch(() => {});
+    invoke("js_log", { msg: `[ink] 截图保存（电脑屏幕，已排除 ink 层）→ ${path}` }).catch(() => {});
   } catch (err) {
     console.error("[ink] 截图保存失败", err);
     invoke("js_log", { msg: `[ink] 截图保存失败：${err}` }).catch(() => {});
