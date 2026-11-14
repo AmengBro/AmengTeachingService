@@ -1428,6 +1428,9 @@ function hideCaptureOverlay() {
 function finishCapture() {
   hideCaptureOverlay();
   setThrough(capPrevThrough);
+  // 黑板底栏属于 ink 窗口：capture_screen 只排除 dock，抓帧前被临时藏起来了，
+  // 框选结束必须还原（否则插完图整条底栏都不见了）。
+  if (blackboard) setBbBarVisible(true);
 }
 
 /** 「取消」按钮 / Esc / pointercancel 共用：退出且不做任何事。 */
@@ -1446,6 +1449,11 @@ async function beginCapture(mode) {
   capPrevThrough = throughOn;
   capSel = null;
   capDrag = null;
+  // 🔴 黑板底栏在 ink 窗口里，而 capture_screen 只把 dock 排除出采集。
+  //    不藏的话这一排按钮会被焊进选区底图，点「插入」就变成"图里长着按钮"；
+  //    截图期间遮罩 z=10 盖满整屏，本来也不该让底栏还能被点到。
+  //    还原统一交给 finishCapture()（取消 / 插入 / 保存 / Esc 都会走它）。
+  if (blackboard) setBbBarVisible(false);
   try {
     await setThrough(false);
     capShotUrl = await invoke("capture_screen");
@@ -1611,6 +1619,7 @@ captureOverlay.addEventListener("pointercancel", () => {
 
 window.addEventListener("keydown", (e) => {
   if (captureMode && e.key === "Escape") cancelCapture();
+  else if (e.key === "Escape") closeBbSaveMenu();
 });
 
 /** 把抓到的屏幕底图与批注层合成成一张 PNG 的 data URL。 */
@@ -1654,6 +1663,34 @@ const bbHandles = document.getElementById("bbHandles");
 const bbToolbar = document.getElementById("bbToolbar");
 const bbExit = document.getElementById("bbExit");
 const bbSave = document.getElementById("bbSave");
+// 底栏通栏（11-14）：左右两组容器 + 三个新按钮 + ^ 的保存方式菜单
+const bbBarLeft = document.getElementById("bbBarLeft");
+const bbBarRight = document.getElementById("bbBarRight");
+const bbAddShot = document.getElementById("bbAddShot");
+const bbSaveGroup = document.getElementById("bbSaveGroup");
+const bbSaveMore = document.getElementById("bbSaveMore");
+const bbSaveMenu = document.getElementById("bbSaveMenu");
+const bbSettings = document.getElementById("bbSettings");
+
+/** 底栏左右两组一起显隐；收起时顺手关掉 ^ 菜单，免得菜单悬在半空。 */
+function setBbBarVisible(on) {
+  bbBarLeft.classList.toggle("on", on);
+  bbBarRight.classList.toggle("on", on);
+  if (!on) closeBbSaveMenu();
+}
+
+/** ^ 是「保存方式」专用展开位，不是通用「更多」（PLAN §1.3 / 待拍板 #8）。 */
+function closeBbSaveMenu() {
+  bbSaveMenu.classList.remove("on");
+  bbSaveMore.classList.remove("expanded");
+  bbSaveMore.setAttribute("aria-expanded", "false");
+}
+function toggleBbSaveMenu() {
+  const on = !bbSaveMenu.classList.contains("on");
+  bbSaveMenu.classList.toggle("on", on);
+  bbSaveMore.classList.toggle("expanded", on);
+  bbSaveMore.setAttribute("aria-expanded", String(on));
+}
 
 /** 黑板底色。**唯一来源**：屏幕上的 #bbBg 与合成落盘都用它。 */
 const BB_BG = "#35544A";
@@ -2067,10 +2104,9 @@ async function enterBlackboard() {
   bbBg.style.background = BB_BG;
   bbBg.style.display = "block";
   bbLayer.style.display = "block";
-  // 基类是 inline-flex（图标 + 文字横排居中）；显隐复用的就是这个 display 值，
-  // 写 "block" 会把 align-items/justify-content 一并废掉，图标与文字会贴顶错位。
-  bbExit.style.display = "inline-flex";
-  bbSave.style.display = "inline-flex";
+  // 整条通栏一次性显隐：左右两个容器用 .on 切 flex，按钮自身不再单独设 display
+  // （基类是 inline-flex，写 "block" 会把图标 + 文字的居中一并废掉）。
+  setBbBarVisible(true);
   if (frozen) {
     frozen = false;
     bgCanvas.style.display = "none";
@@ -2081,7 +2117,7 @@ async function enterBlackboard() {
   await setThrough(false);
   // dock 收到后进底部模式（参考 PPT 放映），并把右下角的退出球藏起来
   emit("blackboard-state", true).catch(() => {});
-  invoke("js_log", { msg: "[ink] 进入黑板模式（工具栏置底，左下退出 / 右下保存批注）" }).catch(() => {});
+  invoke("js_log", { msg: "[ink] 进入黑板模式（底栏通栏：退出 / 添加新截图 …工具栏… 保存笔迹|^ / 黑板设置）" }).catch(() => {});
 }
 
 /** 退出黑板：按约定**清空黑板内容**（图片与笔迹都不留），回到普通透明批注层。 */
@@ -2109,8 +2145,7 @@ async function exitBlackboard() {
   resetBbConfirm();
   bbBg.style.display = "none";
   bbLayer.style.display = "none";
-  bbExit.style.display = "none";
-  bbSave.style.display = "none";
+  setBbBarVisible(false);
   // 退出即清空（约定）：图片已摘除，笔迹与撤销栈一并归零
   strokes = [];
   redoStack = [];
@@ -2127,8 +2162,9 @@ async function exitBlackboard() {
  * 合成黑板内容 → PNG data URL。
  * 顺序：底色 → 各图片（按 bbImages 顺序 = 屏幕层序）→ 笔迹画布。
  * 坐标一律「CSS px × dpr」换到画布物理像素，与 #ink 自身的分辨率同一坐标系。
+ * `withImages=false` 对应 ^ 里的「保存笔迹(不包含图片)」：只落底色 + 笔迹。
  */
-function compositeBlackboard() {
+function compositeBlackboard(withImages = true) {
   const tmp = document.createElement("canvas");
   tmp.width = canvas.width;
   tmp.height = canvas.height;
@@ -2136,31 +2172,92 @@ function compositeBlackboard() {
   tctx.fillStyle = BB_BG;
   tctx.fillRect(0, 0, tmp.width, tmp.height);
   const dpr = window.devicePixelRatio || 1;
-  for (const it of bbImages) {
-    const r = it.el.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) continue;
-    tctx.drawImage(it.el, r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr);
+  if (withImages) {
+    for (const it of bbImages) {
+      const r = it.el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      tctx.drawImage(it.el, r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr);
+    }
   }
   tctx.drawImage(canvas, 0, 0);
   return tmp.toDataURL("image/png");
 }
 
-/** 「保存批注」：合成黑板内容并落盘到 snapshots/（与截图同一套落盘逻辑）。 */
-async function saveBlackboard() {
+/** 主按钮「保存笔迹」：合成黑板内容并落盘到 snapshots/（含图片）。 */
+async function saveBlackboard(withImages = true) {
   if (!blackboard) return;
+  const tag = withImages ? "含图片" : "不包含图片";
   try {
-    const data = compositeBlackboard().split(",")[1];
+    const data = compositeBlackboard(withImages).split(",")[1];
     const path = await invoke("save_screenshot", { data });
-    console.log("[ink] 黑板批注已保存 →", path);
-    invoke("js_log", { msg: `[ink] 黑板批注已保存 → ${path}` }).catch(() => {});
+    invoke("js_log", { msg: `[ink] 保存笔迹（${tag}）→ ${path}` }).catch(() => {});
   } catch (err) {
-    console.error("[ink] 黑板批注保存失败", err);
-    invoke("js_log", { msg: `[ink] 黑板批注保存失败：${err}` }).catch(() => {});
+    console.error("[ink] 保存笔迹失败", err);
+    invoke("js_log", { msg: `[ink] 保存笔迹（${tag}）失败：${err}` }).catch(() => {});
   }
 }
 
+/**
+ * 「截图保存」：所见即所得 —— 抓一帧真实屏幕直接落盘。
+ * 屏幕底图里已经有黑板底色 / 贴图 / 笔迹，所以**不再叠 canvas**（叠了等于笔迹画两遍）。
+ * 🔴 底栏、浮条、手柄都在 ink 窗口，capture_screen 只排除 dock ⇒ 抓帧前必须全藏，
+ *    等合成器一帧生效（Rust 内部还会再等 40ms，这里 60ms 足够）。
+ */
+async function saveBlackboardScreenshot() {
+  if (!blackboard) return;
+  closeBbSaveMenu();
+  setBbBarVisible(false);
+  bbToolbar.classList.remove("on");
+  bbHandles.classList.remove("on");
+  try {
+    await new Promise((r) => setTimeout(r, 60));
+    const url = await invoke("capture_screen");
+    const path = await invoke("save_screenshot", { data: url.split(",")[1] });
+    invoke("js_log", { msg: `[ink] 截图保存（所见即所得）→ ${path}` }).catch(() => {});
+  } catch (err) {
+    console.error("[ink] 截图保存失败", err);
+    invoke("js_log", { msg: `[ink] 截图保存失败：${err}` }).catch(() => {});
+  } finally {
+    setBbBarVisible(true);
+    renderBbHandles();
+  }
+}
+
+// ── 黑板底栏通栏接线（11-14）────────────────────────────────────
 bbExit.addEventListener("click", () => exitBlackboard());
-bbSave.addEventListener("click", () => saveBlackboard());
+// 【添加新截图】复用已有「框选 → 插入」链路：框选完点「插入」会 emit
+// screenshot-insert → enterBlackboard()（已在黑板则直接跳过）→ addBbImage()。
+bbAddShot.addEventListener("click", () => {
+  closeBbSaveMenu();
+  beginCapture("shot");
+});
+bbSave.addEventListener("click", () => {
+  closeBbSaveMenu();
+  saveBlackboard(true);
+});
+bbSaveMore.addEventListener("click", (e) => {
+  e.stopPropagation();
+  toggleBbSaveMenu();
+});
+bbSaveMenu.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-save]");
+  if (!btn) return;
+  if (btn.dataset.save === "ink-only") saveBlackboard(false);
+  else if (btn.dataset.save === "screenshot") saveBlackboardScreenshot();
+});
+// 【黑板设置】先接现有设置窗口（M2 的无边开关将来也放这里）。
+bbSettings.addEventListener("click", () => {
+  closeBbSaveMenu();
+  invoke("open_settings_window").catch((err) =>
+    invoke("js_log", { msg: `[ink] 打开设置窗口失败：${err}` }).catch(() => {})
+  );
+});
+// 点底栏以外的地方收起 ^ 菜单；Esc 也收（与框选 Esc 分开，不抢 captureMode）。
+window.addEventListener("pointerdown", (e) => {
+  if (!bbSaveMenu.classList.contains("on")) return;
+  if (bbSaveGroup.contains(e.target)) return;
+  closeBbSaveMenu();
+});
 
 // 框选截图的「插入」= 黑板入口：黑板没开就先开，然后把选区图贴上去。
 listen("screenshot-insert", async (event) => {

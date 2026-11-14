@@ -1054,11 +1054,6 @@ async function handleMore(action) {
       render();
       emit("request-screenshot").catch(() => {});
       break;
-    case "ai":
-      panel = null;
-      render();
-      invoke("open_ai_window").catch((err) => jsError(`打开 AI 面板失败：${err}`));
-      break;
     case "load":
       // 不再盲加载「最近一份」——先把历史列出来让用户挑
       await openDraftList();
@@ -1066,9 +1061,8 @@ async function handleMore(action) {
     case "settings":
       openSettings();
       break;
-    case "quit":
-      invoke("quit_app").catch((err) => jsError(`退出失败：${err}`));
-      break;
+    // 🔴 11-14：「AI 面板」「退出」两张卡片已从 #more 移除，对应 case 一并删除。
+    //    Rust 的 open_ai_window / quit_app 命令保留（其它入口/探针仍可 invoke）。
   }
 }
 
