@@ -917,6 +917,8 @@ listen("tool-change", (event) => {
     active = null;
   }
   redraw();
+  // 切到笔 / 橡皮时立刻收起图片操作条：它是 z-index 8 的真按钮，留着会挡落笔。
+  renderBbToolbar();
   // 落一条日志。真机上「工具到底切没切过去」是高频问题：按钮高亮与实际生效不一致时，
   // 光看界面分不出来。控制台那行 console.log 打包后看不到，所以改走 js_log。
   invoke("js_log", { msg: `[ink] 工具 → ${tool}` }).catch(() => {});
@@ -1649,6 +1651,7 @@ window.addEventListener("contextmenu", (e) => e.preventDefault());
 const bbBg = document.getElementById("bbBg");
 const bbLayer = document.getElementById("bbLayer");
 const bbHandles = document.getElementById("bbHandles");
+const bbToolbar = document.getElementById("bbToolbar");
 const bbExit = document.getElementById("bbExit");
 const bbSave = document.getElementById("bbSave");
 
@@ -1792,6 +1795,8 @@ function selectBbImage(item) {
     renderBbHandles();
     return;
   }
+  // 换选 / 取消选中时，删除的两步确认必须作废 —— 否则"确认删除"会打到另一张图上
+  resetBbConfirm();
   if (bbSelected) bbSelected.el.classList.remove("selected");
   bbSelected = item || null;
   renderBbHandles();
@@ -1802,6 +1807,7 @@ function renderBbHandles() {
   const el = bbSelected && bbSelected.el;
   if (!blackboard || !el) {
     bbHandles.classList.remove("on");
+    renderBbToolbar();
     return;
   }
   el.classList.add("selected");
@@ -1810,7 +1816,118 @@ function renderBbHandles() {
   bbHandles.style.width = el.offsetWidth + "px";
   bbHandles.style.height = el.offsetHeight + "px";
   bbHandles.classList.add("on");
+  // 拖拽 / 缩放 / resize / 选中变化都汇到这里 ⇒ 操作条跟着同一个入口摆位，
+  // 不用在每条事件链里各写一遍（漏一处就会出现"图动了、按钮没跟上"）。
+  renderBbToolbar();
 }
+
+// ── M1：选中贴图的操作条（删除 / 复制 / 置顶）──────────────────
+// 状态唯一来源是 #bbToolbar 的 data-confirm，不另设变量，避免两份状态打架。
+function resetBbConfirm() {
+  bbToolbar.dataset.confirm = "0";
+}
+
+/** 删图前掐掉指向该元素的进行中拖拽 / 缩放会话，否则会话会握着一个已移除的 el。 */
+function abortBbGestureFor(el) {
+  if (bbDrag && bbDrag.el === el) {
+    window.removeEventListener("pointermove", onBbDragMove);
+    window.removeEventListener("pointerup", onBbDragEnd);
+    window.removeEventListener("pointercancel", onBbDragEnd);
+    el.classList.remove("dragging");
+    bbDrag = null;
+  }
+  if (bbResize && bbResize.el === el) {
+    window.removeEventListener("pointermove", onBbResizeMove);
+    window.removeEventListener("pointerup", onBbResizeEnd);
+    window.removeEventListener("pointercancel", onBbResizeEnd);
+    bbResize = null;
+  }
+}
+
+/**
+ * 把操作条摆到选中图**上方**，上方放不下就翻到下方（两端都放不下则夹回可视区）。
+ * 只在「黑板 + 选择形态 + 有选中图」时显示：切到笔 / 橡皮必须立刻收起，
+ * 否则浮条会挡住落笔。
+ */
+function renderBbToolbar() {
+  const el = bbSelected && bbSelected.el;
+  if (!blackboard || tool !== "select" || !el) {
+    bbToolbar.classList.remove("on");
+    resetBbConfirm();
+    return;
+  }
+  // 先显示再量尺寸：display:none 时 offsetWidth / offsetHeight 恒为 0
+  bbToolbar.classList.add("on");
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const l = parseFloat(el.style.left) || 0;
+  const t = parseFloat(el.style.top) || 0;
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  const bw = bbToolbar.offsetWidth;
+  const bh = bbToolbar.offsetHeight;
+  const x = clamp(l + w / 2 - bw / 2, 8, Math.max(8, W - bw - 8));
+  let y = t - bh - 12;
+  if (y < 8) y = t + h + 12;
+  if (y + bh > H - 8) y = clamp(t - bh - 12, 8, Math.max(8, H - bh - 8));
+  bbToolbar.style.left = Math.round(x) + "px";
+  bbToolbar.style.top = Math.round(y) + "px";
+}
+
+/** 删除一张贴图：数组 / DOM / 选中态 / 进行中手势 / 操作条一并收干净。 */
+function deleteBbImage(item) {
+  if (!item) return;
+  abortBbGestureFor(item.el);
+  const i = bbImages.indexOf(item);
+  if (i >= 0) bbImages.splice(i, 1);
+  item.el.remove();
+  if (bbSelected === item) bbSelected = null;
+  resetBbConfirm();
+  renderBbHandles();
+}
+
+/** 复制一张贴图：沿用原图当前显示尺寸，向右下错开一格，并选中新图。 */
+function copyBbImage(item) {
+  if (!item || !item.dataUrl) return;
+  const l = parseFloat(item.el.style.left) || 0;
+  const t = parseFloat(item.el.style.top) || 0;
+  const w = item.el.offsetWidth;
+  const h = item.el.offsetHeight;
+  const copy = addBbImage(item.dataUrl, (el) => {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    el.style.width = w + "px";
+    el.style.height = h + "px";
+    el.style.left = Math.round(clamp(l + 28, 0, Math.max(0, W - w))) + "px";
+    el.style.top = Math.round(clamp(t + 28, 0, Math.max(0, H - h))) + "px";
+    renderBbHandles(); // 图片 load 完成后才有真实尺寸，补一次摆位
+  });
+  selectBbImage(copy); // 复制完选中新图，符合"接着操作刚复制出来的那张"的直觉
+  return copy;
+}
+
+// 操作条是真按钮（z-index 8 压在 #ink 之上），直接收 click，无需坐标数学转发。
+bbToolbar.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn || !bbSelected) return;
+  const act = btn.dataset.act;
+  if (act === "delete") {
+    bbToolbar.dataset.confirm = "1";
+    renderBbToolbar();
+  } else if (act === "cancel-delete") {
+    resetBbConfirm();
+    renderBbToolbar();
+  } else if (act === "confirm-delete") {
+    deleteBbImage(bbSelected);
+  } else if (act === "copy") {
+    resetBbConfirm();
+    copyBbImage(bbSelected);
+  } else if (act === "front") {
+    resetBbConfirm();
+    bringBbImageToFront(bbSelected);
+    renderBbHandles();
+  }
+});
 
 /**
  * 命中选中图的 8 向手柄之一；落在图片内部返回 `""`（含义是"移动"）；
@@ -1915,16 +2032,21 @@ function startBbResize(item, handle, e) {
   window.addEventListener("pointercancel", onBbResizeEnd);
 }
 
-/** 把一张 base64 图片贴到黑板上。 */
-function addBbImage(dataUrl) {
+/**
+ * 把一张 base64 图片贴到黑板上。
+ * `layoutFn` 可选：默认按原图比例缩到屏幕 60% 并阶梯错开；复制时传入自定义摆位，
+ * 用来沿用原图**当前显示**尺寸。item 存下 dataUrl —— 复制必须有原始图数据，
+ * 以前只有 `{ el }` 所以复制无从下手。
+ */
+function addBbImage(dataUrl, layoutFn = layoutBbImage) {
   const el = document.createElement("img");
   el.src = dataUrl;
   el.draggable = false;
   el.alt = "";
-  const item = { el };
+  const item = { el, dataUrl };
   bbImages.push(item);
   bbLayer.appendChild(el);
-  const place = () => layoutBbImage(el);
+  const place = () => layoutFn(el);
   if (el.complete && el.naturalWidth) place();
   else el.addEventListener("load", place, { once: true });
   return item;
@@ -1983,6 +2105,8 @@ async function exitBlackboard() {
   }
   bbSelected = null;
   bbHandles.classList.remove("on");
+  bbToolbar.classList.remove("on");
+  resetBbConfirm();
   bbBg.style.display = "none";
   bbLayer.style.display = "none";
   bbExit.style.display = "none";

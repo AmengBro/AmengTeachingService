@@ -32,7 +32,7 @@
     /* ── 黑板模式（截图「插入」自动进入）─────────────────────────
        层级：DOM 顺序 + 显式 z-index 一起守：
          #bg(0) < #bbBg(0，DOM 在后) < #bbLayer(1，DOM 在 #ink 前) < #ink(1)
-         < #eraserCursor(4) < #bbExit/#bbSave(8) < #captureOverlay(10)
+         < #eraserCursor(4) < #bbToolbar/#bbExit/#bbSave(8) < #captureOverlay(10)
        背景色只有一个来源：ink.js 的 BB_BG 常量（这里不写死颜色，由 JS 落到
        元素上），避免「合成落盘用的颜色」与「屏幕上看到的颜色」出现两份。 */
     #bbBg {
@@ -103,11 +103,14 @@
     /* 黑板模式的两个常驻按钮：退出（左下）、保存批注（右下）。
        刻意放在批注层**自己的 DOM** 里——这层是透明的全屏覆盖层，按钮跟着它
        一起走；「保存批注」走 canvas 合成落盘（不抓屏），所以按钮不会被拍进图里。 */
+    /* 按钮视觉基类：黑板底栏「退出 / 保存批注」与选中贴图的操作条**共用一套**，
+       圆角 / 描边 / 配色 / 焦点环 / 触摸反馈完全一致 —— 300% 缩放 + 20 点触控下
+       绝不出现第二套热区。position / display / z-index 属于「摆位」，不进基类。 */
     #bbExit,
-    #bbSave {
-      position: absolute;
-      display: none;
-      z-index: 8;
+    #bbSave,
+    .bbTbBtn {
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
       font-size: 14px;
       line-height: 1;
@@ -119,16 +122,66 @@
       cursor: pointer;
       touch-action: manipulation;
     }
+    #bbExit,
+    #bbSave {
+      position: absolute;
+      display: none;
+      z-index: 8;
+    }
     #bbExit { left: 18px; bottom: 18px; }
     #bbSave { right: 18px; bottom: 18px; background: #1D9E75; border-color: rgba(255, 255, 255, 0.42); }
     #bbExit:hover { background: rgba(50, 50, 54, 0.92); }
     #bbSave:hover { background: #22B486; }
     /* 焦点环走 inset（外阴影一律不用，也无外扩） */
     #bbExit:focus-visible,
-    #bbSave:focus-visible {
+    #bbSave:focus-visible,
+    .bbTbBtn:focus-visible {
       outline: 2px solid #fff;
       outline-offset: -2px;
     }
+
+    /* ── 选中贴图的操作条（M1.1）────────────────────────────────
+       只在「黑板 + 选择形态 + 有选中图」时显示，跟着选中图摆位。
+       z-index 与底栏按钮同为 8 ⇒ 压在 #ink(1) 之上，按钮能**直接收 click**；
+       这与 #bbHandles 不同 —— 手柄是纯视觉 + 坐标数学命中，操作条是真按钮，
+       两套机制不混用。 */
+    #bbToolbar {
+      position: absolute;
+      display: none;
+      z-index: 8;
+      align-items: center;
+      gap: 6px;
+      padding: 6px;
+      border: 0.5px solid rgba(255, 255, 255, 0.22);
+      border-radius: 10px;
+      background: rgba(20, 20, 22, 0.9);
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+      touch-action: manipulation;
+      white-space: nowrap;
+    }
+    #bbToolbar.on { display: flex; }
+    .bbTbRow { display: flex; align-items: center; gap: 6px; }
+    .bbTbBtn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 44px;
+      min-height: 40px;
+      padding: 8px 12px;
+      font-size: 13px;
+    }
+    .bbTbBtn:hover { background: rgba(50, 50, 54, 0.92); }
+    .bbTbBtn svg { width: 20px; height: 20px; display: block; }
+    /* 删除两步确认：原地换成「文字 + 删除/取消」，不弹系统对话框（触摸友好） */
+    .bbTbConfirm { display: none; align-items: center; gap: 6px; }
+    .bbTbConfirm span { font-size: 13px; color: #fff; padding: 0 6px; }
+    #bbToolbar[data-confirm="1"] .bbTbRow { display: none; }
+    #bbToolbar[data-confirm="1"] .bbTbConfirm { display: flex; }
+    #bbToolbar .bbTbBtn[data-act="confirm-delete"] {
+      background: #B33A3A;
+      border-color: rgba(255, 255, 255, 0.42);
+    }
+    #bbToolbar .bbTbBtn[data-act="confirm-delete"]:hover { background: #C84848; }
 
     /* 冻结态提示条：顶中位置，不挡操作 */
     #freezeTag {
@@ -327,6 +380,26 @@
   <canvas id="ink"></canvas>
   <div id="freezeTag">已冻结 · 可批注</div>
   <div id="eraserCursor"></div>
+
+  <!-- 选中贴图的操作条：删除 / 复制 / 置顶，以及删除的两步确认（M1.1） -->
+  <div id="bbToolbar" data-confirm="0">
+    <div class="bbTbRow">
+      <button class="bbTbBtn" type="button" data-act="delete" title="删除图片" aria-label="删除图片">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+      </button>
+      <button class="bbTbBtn" type="button" data-act="copy" title="复制图片" aria-label="复制图片">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+      </button>
+      <button class="bbTbBtn" type="button" data-act="front" title="置于顶层" aria-label="置于顶层">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5M4 20h16"/></svg>
+      </button>
+    </div>
+    <div class="bbTbConfirm">
+      <span>删除这张图片？</span>
+      <button class="bbTbBtn" type="button" data-act="confirm-delete">删除</button>
+      <button class="bbTbBtn" type="button" data-act="cancel-delete">取消</button>
+    </div>
+  </div>
 
   <!-- 黑板模式的两个按钮：左下角退出、右下角保存批注 -->
   <button id="bbExit" type="button">退出</button>
