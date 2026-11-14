@@ -1922,11 +1922,9 @@ bbToolbar.addEventListener("click", (e) => {
   } else if (act === "copy") {
     resetBbConfirm();
     copyBbImage(bbSelected);
-  } else if (act === "front") {
-    resetBbConfirm();
-    bringBbImageToFront(bbSelected);
-    renderBbHandles();
   }
+  // 🔴 没有「置于顶层」分支：startBbDrag() 里点中图片即 bringBbImageToFront(item)，
+  //    选中就自动置顶，再放一个按钮是纯冗余（A萌菌 11-14 真机反馈）。
 });
 
 /**
@@ -2069,8 +2067,10 @@ async function enterBlackboard() {
   bbBg.style.background = BB_BG;
   bbBg.style.display = "block";
   bbLayer.style.display = "block";
-  bbExit.style.display = "block";
-  bbSave.style.display = "block";
+  // 基类是 inline-flex（图标 + 文字横排居中）；显隐复用的就是这个 display 值，
+  // 写 "block" 会把 align-items/justify-content 一并废掉，图标与文字会贴顶错位。
+  bbExit.style.display = "inline-flex";
+  bbSave.style.display = "inline-flex";
   if (frozen) {
     frozen = false;
     bgCanvas.style.display = "none";

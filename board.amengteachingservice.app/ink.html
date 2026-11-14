@@ -100,28 +100,71 @@
     #bbHandles i[data-h="s"]  { left: 50%; bottom: -6px; margin-left: -5.5px; }
     #bbHandles i[data-h="se"] { right: -6px; bottom: -6px; }
 
+    /* ── 设计令牌（与 dock.html :root 逐项对齐）────────────────────
+       ink 是独立的透明全屏窗口，读不到 dock 的变量 ⇒ 这里按值复制一份。
+       ⚠️ 换主题 / 换缩放时两处要一起改（token 名刻意保持同名，便于对照）。
+       11-14 A萌菌口径：「黑板底栏这些按钮的风格和工具栏一致」——所以底栏、
+       选中图操作条全部改用工具栏那套**浅色亚克力 + 深色字 + 四态画笔**，
+       不再另造深灰方块。 */
+    :root {
+      --accent: #1D9E75;
+      --accent-hover: #17886A;
+      --accent-press: #137458;
+      --fg: #1A1A1A;
+      --fg-secondary: #5F5E5A;
+      --on-accent: #FFFFFF;
+      --surface: rgba(250, 250, 249, 0.86);
+      --surface-hover: rgba(240, 240, 238, 0.94);
+      --surface-press: rgba(228, 228, 225, 0.96);
+      --stroke-control: rgba(0, 0, 0, 0.10);
+      --highlight: rgba(255, 255, 255, 0.65);
+      --fill-hover: rgba(0, 0, 0, 0.045);
+      --fill-press: rgba(0, 0, 0, 0.085);
+      --radius-pill: 999px;
+      --radius-control: 4px;
+      --ctl-size: 44px;
+      --bar-icon: 17px;
+      --fast: 0.167s;
+      --ease: cubic-bezier(0, 0, 0, 1);
+      --press-scale: 0.96;
+    }
+
     /* 黑板模式的两个常驻按钮：退出（左下）、保存批注（右下）。
        刻意放在批注层**自己的 DOM** 里——这层是透明的全屏覆盖层，按钮跟着它
        一起走；「保存批注」走 canvas 合成落盘（不抓屏），所以按钮不会被拍进图里。 */
-    /* 按钮视觉基类：黑板底栏「退出 / 保存批注」与选中贴图的操作条**共用一套**，
-       圆角 / 描边 / 配色 / 焦点环 / 触摸反馈完全一致 —— 300% 缩放 + 20 点触控下
-       绝不出现第二套热区。position / display / z-index 属于「摆位」，不进基类。 */
+    /* 按钮视觉基类：底栏两按钮与选中图操作条**共用一套**，圆角 / 描边 / 配色 /
+       焦点环 / 触摸热区（44px，与 dock .tool 的 --ctl-size 一致）完全相同。
+       position / display / z-index 属于「摆位」，不进基类。 */
     #bbExit,
     #bbSave,
     .bbTbBtn {
       appearance: none;
       -webkit-tap-highlight-color: transparent;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-      font-size: 14px;
+      font-size: 13px;
       line-height: 1;
-      padding: 11px 20px;
-      border: 0.5px solid rgba(255, 255, 255, 0.28);
-      border-radius: 8px;
-      background: rgba(28, 28, 30, 0.82);
-      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: var(--ctl-size);
+      padding: 0 16px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-pill);
+      background: var(--surface);
+      color: var(--fg);
+      box-shadow: inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       cursor: pointer;
       touch-action: manipulation;
+      transition:
+        background var(--fast) var(--ease),
+        color var(--fast) var(--ease),
+        transform var(--fast) var(--ease);
     }
+    #bbExit svg,
+    #bbSave svg { width: var(--bar-icon); height: var(--bar-icon); flex: none; display: block; }
     #bbExit,
     #bbSave {
       position: absolute;
@@ -129,14 +172,24 @@
       z-index: 8;
     }
     #bbExit { left: 18px; bottom: 18px; }
-    #bbSave { right: 18px; bottom: 18px; background: #1D9E75; border-color: rgba(255, 255, 255, 0.42); }
-    #bbExit:hover { background: rgba(50, 50, 54, 0.92); }
-    #bbSave:hover { background: #22B486; }
-    /* 焦点环走 inset（外阴影一律不用，也无外扩） */
+    #bbExit:hover { background: var(--surface-hover); }
+    #bbExit:active { background: var(--surface-press); transform: scale(var(--press-scale)); }
+    /* 保存是主操作 ⇒ 用工具栏的「选中态」画笔（主题色实填 + 反白），
+       与 dock .tool.on 完全同源，不再是另一套绿色方块。 */
+    #bbSave {
+      right: 18px;
+      bottom: 18px;
+      background: var(--accent);
+      border-color: transparent;
+      color: var(--on-accent);
+    }
+    #bbSave:hover { background: var(--accent-hover); }
+    #bbSave:active { background: var(--accent-press); transform: scale(var(--press-scale)); }
+    /* 焦点环走 inset（外阴影一律不用，也无外扩）；颜色同 dock --focus-color */
     #bbExit:focus-visible,
     #bbSave:focus-visible,
     .bbTbBtn:focus-visible {
-      outline: 2px solid #fff;
+      outline: 2px solid var(--accent);
       outline-offset: -2px;
     }
 
@@ -151,30 +204,39 @@
       z-index: 8;
       align-items: center;
       gap: 6px;
-      padding: 6px;
-      border: 0.5px solid rgba(255, 255, 255, 0.22);
-      border-radius: 10px;
-      background: rgba(20, 20, 22, 0.9);
-      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.4);
+      padding: 4px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-pill);
+      background: var(--surface);
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       touch-action: manipulation;
       white-space: nowrap;
     }
     #bbToolbar.on { display: flex; }
     .bbTbRow { display: flex; align-items: center; gap: 6px; }
+    /* 按钮本体透明：白来自容器，和 dock 的 --fill-rest:transparent 一致；
+       44×44 热区、4px 控制圆角、四态画笔全部照搬 .tool。 */
     .bbTbBtn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 44px;
-      min-height: 40px;
-      padding: 8px 12px;
-      font-size: 13px;
+      min-width: var(--ctl-size);
+      min-height: var(--ctl-size);
+      padding: 0 10px;
+      border-color: transparent;
+      border-radius: var(--radius-control);
+      background: transparent;
+      color: var(--fg-secondary);
+      box-shadow: none;
     }
-    .bbTbBtn:hover { background: rgba(50, 50, 54, 0.92); }
-    .bbTbBtn svg { width: 20px; height: 20px; display: block; }
+    .bbTbBtn:hover { background: var(--fill-hover); color: var(--fg); }
+    .bbTbBtn:active { background: var(--fill-press); transform: scale(var(--press-scale)); }
+    .bbTbBtn svg { width: var(--bar-icon); height: var(--bar-icon); display: block; }
     /* 删除两步确认：原地换成「文字 + 删除/取消」，不弹系统对话框（触摸友好） */
     .bbTbConfirm { display: none; align-items: center; gap: 6px; }
-    .bbTbConfirm span { font-size: 13px; color: #fff; padding: 0 6px; }
+    .bbTbConfirm span { font-size: 13px; color: var(--fg); padding: 0 6px; }
     #bbToolbar[data-confirm="1"] .bbTbRow { display: none; }
     #bbToolbar[data-confirm="1"] .bbTbConfirm { display: flex; }
     #bbToolbar .bbTbBtn[data-act="confirm-delete"] {
@@ -381,7 +443,9 @@
   <div id="freezeTag">已冻结 · 可批注</div>
   <div id="eraserCursor"></div>
 
-  <!-- 选中贴图的操作条：删除 / 复制 / 置顶，以及删除的两步确认（M1.1） -->
+  <!-- 选中贴图的操作条：删除 / 复制，以及删除的两步确认（M1.1）。
+       🔴 不再放「置于顶层」：startBbDrag() 在点中图片时就调 bringBbImageToFront()，
+       选中即自动置顶，按钮是纯冗余（A萌菌 11-14 真机反馈）。 -->
   <div id="bbToolbar" data-confirm="0">
     <div class="bbTbRow">
       <button class="bbTbBtn" type="button" data-act="delete" title="删除图片" aria-label="删除图片">
@@ -389,9 +453,6 @@
       </button>
       <button class="bbTbBtn" type="button" data-act="copy" title="复制图片" aria-label="复制图片">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-      </button>
-      <button class="bbTbBtn" type="button" data-act="front" title="置于顶层" aria-label="置于顶层">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5M4 20h16"/></svg>
       </button>
     </div>
     <div class="bbTbConfirm">
@@ -401,9 +462,16 @@
     </div>
   </div>
 
-  <!-- 黑板模式的两个按钮：左下角退出、右下角保存批注 -->
-  <button id="bbExit" type="button">退出</button>
-  <button id="bbSave" type="button">保存批注</button>
+  <!-- 黑板模式的两个按钮：左下角退出、右下角保存批注。
+       图标 + 文字 + 浅色亚克力胶囊 ⇒ 与 dock 工具栏同款风格（§1.3 硬约束）。 -->
+  <button id="bbExit" type="button" title="退出黑板">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+    <span>退出</span>
+  </button>
+  <button id="bbSave" type="button" title="保存批注">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+    <span>保存批注</span>
+  </button>
 
   <div id="hud">
     <div>批注层 <b>ink</b> ｜ 本窗口能否收到指针事件：<b id="live" class="yes">能</b></div>
