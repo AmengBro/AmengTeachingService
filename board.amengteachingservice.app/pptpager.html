@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AmengBoard 翻页</title>
+  <style>
+    /* 翻页小窗：独立窗口，永远不穿透、永远可点。
+       两个窗口（左 / 右）渲染**完全一致**的 [<] [i/n] [>]：
+       < 上一页、i/n 点开彩蛋、> 下一页。窗口尺寸由 Rust 固定（120×46），
+       pill 撑满整窗，三个按钮各占一块，杜绝「整颗 pill 变成一个按钮」的塌法。Fluent 玻璃风。 */
+    :root {
+      --accent: #1D9E75;
+    }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+    }
+    #pill {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 0 6px;
+      border-radius: 12px;
+      background: color-mix(in srgb, #ffffff 88%, var(--accent) 12%);
+      -webkit-backdrop-filter: blur(18px) saturate(1.6);
+      backdrop-filter: blur(18px) saturate(1.6);
+      box-shadow:
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.08),
+        inset 0 1px 0 rgba(255, 255, 255, 0.7),
+        0 4px 16px rgba(0, 0, 0, 0.16);
+      color: #1A1A1A;
+    }
+    /* 三个按钮各自独立可点：pill 本身不抢点击 */
+    .pg-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      background: transparent;
+      color: #1A1A1A;
+      cursor: pointer;
+      padding: 0;
+      height: 100%;
+      min-width: 28px;
+      border-radius: 9px;
+    }
+    .pg-btn:active {
+      background: color-mix(in srgb, #ffffff 74%, var(--accent) 26%);
+    }
+    .pg-btn svg {
+      width: 20px;
+      height: 20px;
+      display: block;
+      pointer-events: none;
+    }
+    #count {
+      min-width: 42px;
+      text-align: center;
+      border: 0;
+      background: transparent;
+      font: inherit;
+      font-size: 15px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #5F5E5A;
+      cursor: pointer;
+      padding: 0 2px;
+      height: 100%;
+      border-radius: 9px;
+    }
+    #count:active {
+      background: color-mix(in srgb, #ffffff 74%, var(--accent) 26%);
+      color: #1A1A1A;
+    }
+    /* 🔴 页数来源三态配色（2026-10-15）。
+       这个项目在 PPT 联动上连续三次把症状当根因，根源是「翻页器能用」被当成
+       「COM 连上了」的证据 —— 键盘兜底在 COM 失败时也能让翻页器出现、能翻页，
+       但总页是猜的。所以页码本身就要**说清自己可不可信**：
+         · src-com       绿色 = COM 已连上，页数精确
+         · src-fallback  橙色 = 兜底模式：能翻页，但总页未知、当前页是内部计数
+       用颜色而不是额外文字，是为了不增加小窗宽度（那里每一像素都要算）。 */
+    #count.src-com { color: #107C41; }
+    #count.src-fallback {
+      color: #9A5B00;
+      /* 兜底态加一层浅底，300% 缩放下也不至于看不出来 */
+      background: color-mix(in srgb, #FFF4E0 88%, transparent);
+    }
+
+    /* ── 缩略图网格面板（点页码弹出）─────────────────────────────
+       关键设计：**占位图先出、真图渐进替换**。
+       导出缩略图要几秒（COM Export），若等导出完才弹面板，点页码会"没反应"；
+       若一开始就依赖真图，WPS 导出不支持时整个功能就废了。
+       所以：格子立刻用占位图（灰白底 + MSPPT 图标 + 页码）铺满，
+       后端 emit ppt-thumbs 后再逐格换成真图 —— 慢只影响"图晚点出现"，不影响能用。 */
+    #grid {
+      position: fixed;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      background: color-mix(in srgb, #F3F3F3 94%, var(--accent) 6%);
+      -webkit-backdrop-filter: blur(20px) saturate(1.5);
+      backdrop-filter: blur(20px) saturate(1.5);
+      box-shadow:
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.10),
+        inset 0 1px 0 rgba(255, 255, 255, 0.8),
+        0 10px 34px rgba(0, 0, 0, 0.26);
+      z-index: 10;
+    }
+    #grid.open { display: flex; }
+    /* 打开后：标题/加载条在上，主体行在下一行；主体行左网格、右常驻侧边栏。
+       侧边栏独立成一列，是为了让「退出放映」有个**始终可见的位置** ——
+       网格可能很长、要滚动，把退出键放底部就得先滚到底才看得到。 */
+    #gMain {
+      flex: 1 1 auto;
+      display: flex;
+      min-height: 0;                 /* 让内部 #gBody 的 overflow-y 真正生效 */
+    }
+    #gHead {
+      flex: 0 0 auto;
+      padding: 7px 12px 0;
+      font-size: 12px;
+      color: var(--fg-secondary);
+    }
+    #gBody {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 9px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+      gap: 8px;
+      align-content: start;
+    }
+    #gSide {
+      flex: 0 0 auto;
+      width: 96px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 9px 8px 9px 0;
+      /* 🔴 **始终可滚动**（2026-10-17，A萌菌定的规格）：
+         内容超出时可滚；但为了防止"部分情况下内容超出却被认为没超出"
+         （比如窗口高度变化时 flex 计算滞后、或按钮文字换行导致高度跳变），
+         这里用 `scroll` 而不是 `auto` —— 滚动条**常驻**，用户随时能看到"这里能滚"。
+         上下界限由 overscroll-behavior + 内容本身的 padding 保证：
+         · `overscroll-behavior: contain` —— 滚到边界后**不会把滚动传给父级**
+           （父级是 #grid，传给它会让整个面板跟着动，很难看）
+         · `contain` 同时禁掉边缘的弹性回弹（Windows 上那个"拽过头再弹回"）
+         代价：常驻滚动条会占约 8px 宽度 —— 96px 的侧边栏还剩 88px，
+         实测按钮文字（"退出演示"/"收起"）放得下。 */
+      overflow-y: scroll;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      /* 侧边栏本身不出现滚动条时给一点底，避免透明 */
+      scrollbar-width: thin;
+      scrollbar-color: var(--stroke-strong) transparent;
+    }
+    /* 上下界限：滚到顶/底时给一个视觉终点，不让内容"凭空消失" */
+    #gSide > :first-child { margin-top: 0; }
+    #gSide > :last-child { margin-bottom: 0; }
+    /* WebKit 滚动条样式（WebView2 走的是 Chromium，这条生效） */
+    #gSide::-webkit-scrollbar { width: 6px; }
+    #gSide::-webkit-scrollbar-track { background: transparent; }
+    #gSide::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--stroke-strong) 70%, transparent);
+      border-radius: 3px;
+    }
+    #gSide::-webkit-scrollbar-thumb:hover {
+      background: var(--stroke-strong);
+    }
+    /* 🔴 侧边栏底部操作组（退出 / 收起）—— 用 margin-top:auto 推到底，
+       这样进度信息无论占多少高度，退出键都稳定贴在底部（用户设计图的位置）。 */
+    .gSideBottom {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 6px;
+    }
+    .gSideHint {
+      font-size: 11px;
+      color: var(--fg-secondary);
+      padding: 0 2px 2px;
+    }
+    .gSideHint b { color: var(--fg); font-variant-numeric: tabular-nums; }
+
+    /* 「本次放映使用内置批注器」开关（2026-10-25 修 U5，给希沃课堂助手兜底）。
+       侧边栏只有 96px 宽 ⇒ 用「图标 + 竖排小字」的形式，而不是横排的 switch。 */
+    #gAnnotRow {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 5px 2px 4px;
+      border-radius: 7px;
+      background: var(--fill-hover);
+      cursor: pointer;
+      user-select: none;
+    }
+    #gAnnotRow:active { background: var(--fill-active, var(--fill-hover)); }
+    #gAnnotRow svg { width: 15px; height: 15px; color: var(--fg-secondary); }
+    #gAnnotRow.on svg { color: var(--accent, #1D9E75); }
+    #gAnnotLbl {
+      font-size: 9px;
+      line-height: 1.15;
+      text-align: center;
+      color: var(--fg-secondary);
+    }
+    #gAnnotRow.on #gAnnotLbl { color: var(--fg); }
+    /* 缩略图进度：导出期间给侧边栏"有事可做"，不然那块只是占位面积 */
+    #gProg { display: flex; flex-direction: column; gap: 3px; padding: 0 2px 4px; }
+    .gProgBar {
+      height: 4px; border-radius: 2px;
+      background: rgba(0, 0, 0, 0.08);
+      overflow: hidden;
+    }
+    .gProgBar i {
+      display: block; height: 100%; width: 0%;
+      background: var(--accent);
+      border-radius: 2px;
+      transition: width 0.25s ease;
+    }
+    .gProgTxt {
+      font-size: 10.5px; color: var(--fg-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .gProgTxt b { color: var(--fg); }
+    #gSide button {
+      display: flex; align-items: center; gap: 6px;
+      border: 0; border-radius: 8px;
+      background: transparent;
+      color: var(--fg-secondary);
+      font: inherit; font-size: 12px;
+      padding: 7px 8px;
+      cursor: pointer;
+      text-align: left;
+    }
+    #gSide button:hover { background: var(--fill-hover); color: var(--fg); }
+    #gSide button svg { width: 15px; height: 15px; flex: 0 0 auto; }
+    .cell {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      border-radius: 7px;
+      overflow: hidden;
+      cursor: pointer;
+      background: #E6E7E8;               /* 占位图底色（与 ppt+.png 的灰底同色，避免边缘闪白） */
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.10);
+      transition: box-shadow 0.12s ease;
+    }
+    .cell:hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent); }
+    .cell.cur { box-shadow: inset 0 0 0 2.5px var(--accent); }
+    /* 三层：占位图（永远在底）→ 转圈（取到真图前盖在上面）→ 真图（到了盖最上）。 */
+    .cell img {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      display: block;
+      pointer-events: none;
+    }
+    .cell img.real { display: none; }
+    .cell.has img.real { display: block; }
+    /* 转圈：白底 + 主色环，浮在占位图正中。真图到达后被盖住。 */
+    .ph-load {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      pointer-events: none;
+    }
+    .ph-load i {
+      width: 15px; height: 15px;
+      border: 2px solid rgba(255, 255, 255, 0.55);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: phspin 0.7s linear infinite;
+      /* 半透明白底 + 阴影，保证在灰底和深色课件上都看得清 */
+      box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.14);
+    }
+    @keyframes phspin { to { transform: rotate(360deg); } }
+    /* 真图到达 ⇒ 转圈退场 */
+    .cell.has .ph-load { display: none; }
+    /* 取不到（导出失败 / 未完成）⇒ 停止转圈，改成红色叹号。
+       一直转会被当成"卡住了"，那是比失败更糟的体验。 */
+    .cell.failed .ph-load i {
+      animation: none;
+      border: 0;
+      width: auto; height: auto;
+      color: #B4472E;
+      font: 700 15px/1 "Segoe UI", system-ui, sans-serif;
+      box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.14);
+    }
+    .cell.failed .ph-load i::before { content: "!"; }
+    .cell .n {
+      position: absolute; right: 3px; bottom: 3px;
+      font-size: 10px; font-weight: 700;
+      color: #fff;
+      background: rgba(0, 0, 0, 0.55);
+      border-radius: 4px;
+      padding: 1px 4px;
+      font-variant-numeric: tabular-nums;
+      z-index: 2;
+    }
+    /* 导出进行中的提示条（不是错误，只是"图还在来"） */
+    #gLoad {
+      flex: 0 0 auto;
+      padding: 4px 12px 6px;
+      font-size: 11px;
+      color: #6E6D69;
+    }
+    #gLoad.err { color: #B4472E; }
+
+  </style>
+</head>
+<body>
+  <div id="pill">
+    <button id="prev" class="pg-btn" type="button" title="上一页" aria-label="上一页">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="m15 18-6-6 6-6" />
+      </svg>
+    </button>
+    <button id="count" type="button" title="点开缩略图跳页">1/9</button>
+    <button id="next" class="pg-btn" type="button" title="下一页" aria-label="下一页">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="m9 18 6-6-6-6" />
+      </svg>
+    </button>
+  </div>
+
+  <!-- 缩略图网格：点页码弹出。占位图先出，真图由 ppt-thumbs 事件渐进替换 -->
+  <div id="grid">
+    <div id="gHead">
+      <span id="gHint">点页切换</span>
+    </div>
+    <div id="gLoad">缩略图加载中…</div>
+    <!-- 主体行：左=可滚动的缩略图网格，右=常驻侧边栏（退出/收起）。
+         必须裹一层 —— #grid 是 column flex，#gBody 与 #gSide 要并排成一行。 -->
+    <div id="gMain">
+      <div id="gBody"></div>
+      <!-- 侧边栏：进度信息 + 退出放映 + 收起。
+           🔴 **退出放映只在侧边栏**（2026-10-12 A萌菌明确要求：不要放在翻页器上）。
+           以前收起态那枚（#exitPpt）已删掉 —— 用户看到它和页码挤在一起，
+           而且"翻页器本该只是个遥控器"。
+           🔴 **退出键贴在侧边栏最底部**（2026-10-17 按设计图调整）：
+           用户的设计图里，退出按钮在翻页器**正上方**、侧边栏底部。
+           用 `margin-top:auto` 把它和"收起"一起推到底，进度信息留在顶部 ——
+           这样即使侧边栏内容变多，退出键的位置也是稳定的（不会忽上忽下）。 -->
+      <div id="gSide">
+        <div class="gSideHint">共 <b id="gTotal">?</b> 页</div>
+        <!-- 缩略图进度：侧边栏在导出期间也要"有内容可看"。
+             用户要求「加载时侧边栏显示出来 + 占位空白图」—— 侧边栏不能是空的，
+             否则它只是块没用的占位面积。这里给出「已就绪 N / 总 M」与
+             一个进度条，导出期间一直在走，给出明确的进展感。
+             🔴 页数未知时这里显示 "N / ?"，与侧边栏标题呼应。 -->
+        <div id="gProg">
+          <div class="gProgBar"><i id="gProgFill"></i></div>
+          <div class="gProgTxt">已就绪 <b id="gProgNum">0</b> / <span id="gProgTot">?</span></div>
+        </div>
+        <!-- 🔴 「本次放映使用内置批注器」开关（2026-10-25 修 U5）。
+             给**希沃课堂助手**兜底：有些学校装了希沃，它自己带批注层，
+             这时 AmengBoard 的内置批注层就该让位（否则两套批注叠在一起）。
+             只对**本次放映**生效，不改全局设置。
+             开着（默认）= 用内置批注器；关掉 = 让位给希沃。 -->
+        <div id="gAnnotRow" title="本次放映使用内置批注器（关掉则让位给希沃课堂助手等外部批注工具）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19l7-7 3 3-7 7-3-3z" />
+            <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
+            <path d="M2 2l7.586 7.586" />
+            <circle cx="11" cy="11" r="2" />
+          </svg>
+          <span id="gAnnotLbl">内置<br />批注器</span>
+        </div>
+        <!-- 🔴 这一组推到底部：退出 + 收起是"操作"，进度是"状态"，
+             状态在上、操作在下才符合直觉（也符合用户给的设计图）。 -->
+        <div class="gSideBottom">
+          <button id="gExit" type="button" title="退出放映（点两下确认）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <path d="m16 17 5-5-5-5" /><path d="M21 12H9" />
+            </svg>
+            <span>退出演示</span>
+          </button>
+          <button id="gClose2" type="button" title="收起面板">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="m18 6-12 12" /><path d="m6 6 12 12" />
+            </svg>
+            <span>收起</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/pptpager.js"></script>
+</body>
+</html>

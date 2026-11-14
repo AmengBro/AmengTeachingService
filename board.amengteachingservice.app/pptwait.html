@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AmengBoard 正在连接演示软件</title>
+  <style>
+    /* 等待提示小窗：出现在屏幕**左上角**。
+       🔴 为什么是左上而不是居中：它出现时用户正盯着 PPT 全屏的**放映画面中心**
+          （人在看内容，注意力在中间偏上）。屏幕中心是课件正文，压上去等于挡内容；
+          左上角是 PPT 自己也基本不用的区域（放映时页码/控制条也在底部），
+          干扰最小，而且它在视野边缘、扫一眼就知道"在连"。
+
+       尺寸按 CSS 像素写，Rust 侧创建时按 scaleFactor 换算成物理像素
+       （教室机 300% 缩放，写死物理像素必然失真）。 */
+    :root { --accent: #1D9E75; }
+    html, body {
+      margin: 0; height: 100%;
+      background: transparent;
+      overflow: hidden;
+      user-select: none; -webkit-user-select: none;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    }
+    body {
+      display: flex; align-items: stretch;
+      touch-action: none;
+    }
+    #card {
+      flex: 1;
+      display: flex; flex-direction: column;
+      padding: 11px 13px 10px;
+      border-radius: 12px;
+      /* Acrylic：半透明 + 强模糊。Fluent 的"材质"感来自这两层，不是单纯透明度。 */
+      background: color-mix(in srgb, #FFFFFF 84%, var(--accent) 8%);
+      -webkit-backdrop-filter: blur(24px) saturate(1.6);
+      backdrop-filter: blur(24px) saturate(1.6);
+      box-shadow:
+        inset 0 0 0 0.5px rgba(0, 0, 0, 0.10),
+        inset 0 1px 0 rgba(255, 255, 255, 0.75),
+        0 8px 26px rgba(0, 0, 0, 0.22);
+      color: #1A1A1A;
+    }
+    #t {
+      font-size: 13px; font-weight: 600; letter-spacing: .1px;
+      display: flex; align-items: center; gap: 7px;
+    }
+    /* 旋转的小圆环：确定性等待动画。
+       不用进度百分比 —— 后端这步耗时 ~1s（PowerShell 冷启动），
+       期间**没有可分阶段的进度**，画个百分比进度条就是骗人。
+       "转圈 + 文字" 表达的是"在忙但不知道要多久"，这才是诚实的表达。 */
+    #spin {
+      width: 13px; height: 13px;
+      border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: sp 0.75s linear infinite;
+      flex: 0 0 auto;
+    }
+    @keyframes sp { to { transform: rotate(360deg); } }
+    #s {
+      margin-top: 3px;
+      font-size: 11.5px; color: #5F5E5A;
+      white-space: nowrap;
+    }
+    /* 底部操作条：只有「取消」。不做进度条，理由见 #spin。 */
+    #foot {
+      margin-top: 9px;
+      display: flex; justify-content: flex-end;
+    }
+    #cancel {
+      border: 0;
+      background: transparent;
+      color: #5F5E5A;
+      font: inherit; font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    #cancel:hover { background: rgba(0,0,0,.055); color: #1A1A1A; }
+    #cancel:active { background: rgba(0,0,0,.085); }
+    /* 超时 / 失败态：错误色 + 不再转圈 */
+    #card.err #spin {
+      animation: none;
+      border-color: #B4472E;
+      border-top-color: #B4472E;
+    }
+    #card.err #t { color: #B4472E; }
+  </style>
+</head>
+<body>
+  <div id="card">
+    <div id="t"><span id="spin"></span><span id="title">正在连接演示软件…</span></div>
+    <div id="s">正在读取幻灯片页数，首次约需 1 秒</div>
+    <div id="foot"><button id="cancel" type="button">取消</button></div>
+  </div>
+  <script type="module" src="/src/pptwait.js"></script>
+</body>
+</html>

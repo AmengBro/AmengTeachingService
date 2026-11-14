@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AmengBoard 设置</title>
+  <style>
+    /* ============================================================
+       设计令牌：数值与 dock.html 的 :root 保持一致（改的时候两边都要动）。
+       这里再加一组导航视图（NavigationView）专用令牌，整体仍走 WinUI / Fluent。
+       ============================================================ */
+    :root {
+      --accent: #1D9E75;
+      --accent-hover: #17886A;
+      --accent-press: #137458;
+      --accent-soft: #E1F5EE;
+      --on-accent: #FFFFFF;
+
+      --fg: #1A1A1A;
+      --fg-secondary: #5F5E5A;
+      --fg-disabled: rgba(0, 0, 0, 0.34);
+
+      /* 普通窗口用不透明底，取 Mica 的观感即可 */
+      --bg: #F3F3F3;
+      --surface: #FFFFFF;
+      --stroke: rgba(0, 0, 0, 0.08);
+      --stroke-control: rgba(0, 0, 0, 0.10);
+      --stroke-strong: rgba(0, 0, 0, 0.16);
+
+      --fill-rest: transparent;
+      --fill-hover: rgba(0, 0, 0, 0.045);
+      --fill-press: rgba(0, 0, 0, 0.085);
+      --fill-sunken: #E6E6E6;
+      --fill-raised: #FFFFFF;
+      --highlight: rgba(255, 255, 255, 0.65);
+
+      --radius-control: 4px;   /* 控件 */
+      --radius-card: 8px;      /* 卡片 */
+      --radius-pill: 999px;    /* 胶囊 */
+
+      --ctl-h: 40px;           /* WinUI 标准控件高度 */
+      --nav-w: 210px;          /* 左侧导航栏宽度 */
+      --fast: 0.167s;
+      --normal: 0.2s;
+      --ease: cubic-bezier(0, 0, 0, 1);
+      --focus-color: var(--accent);
+      --focus-width: 2px;
+
+      --danger: #C42B1C;
+      --danger-soft: #FDF3F4;
+    }
+
+    [data-theme="dark"] {
+      --accent-soft: #123A31;
+      --fg: #F3F3F3;
+      --fg-secondary: #A7A6A3;
+      --fg-disabled: rgba(255, 255, 255, 0.36);
+      --bg: #202020;
+      --surface: #2C2C2C;
+      --stroke: rgba(255, 255, 255, 0.08);
+      --stroke-control: rgba(255, 255, 255, 0.12);
+      --stroke-strong: rgba(255, 255, 255, 0.18);
+      --fill-hover: rgba(255, 255, 255, 0.06);
+      --fill-press: rgba(255, 255, 255, 0.10);
+      --fill-sunken: #3B3B3B;
+      --fill-raised: #4A4A4A;
+      --highlight: rgba(255, 255, 255, 0.10);
+      --danger: #FF99A4;
+      --danger-soft: #3A2326;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    /* ── 整体：左导航 + 右内容，经典 WinUI NavigationView 骨架 ── */
+    .app { display: flex; height: 100%; }
+
+    /* 左侧导航栏：亚克力观感 + 右分割线 */
+    .nav {
+      flex: 0 0 var(--nav-w);
+      width: var(--nav-w);
+      display: flex;
+      flex-direction: column;
+      padding: 12px 10px;
+      background:
+        linear-gradient(180deg, rgba(255,255,255,0.35), rgba(255,255,255,0.12)),
+        var(--bg);
+      border-right: 0.5px solid var(--stroke);
+      overflow-y: auto;
+    }
+    [data-theme="dark"] .nav {
+      background:
+        linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.01)),
+        var(--bg);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px 14px;
+      color: var(--fg);
+    }
+    .brand .logo {
+      width: 28px; height: 28px;
+      display: flex; align-items: center; justify-content: center;
+      border-radius: var(--radius-control);
+      background: var(--accent);
+      color: var(--on-accent);
+      box-shadow: inset 0 1px 0 var(--highlight);
+    }
+    .brand .logo svg { width: 18px; height: 18px; }
+    .brand .name { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+
+    .navGroup { font-size: 11px; color: var(--fg-secondary); padding: 12px 10px 6px; }
+
+    .navItem {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      margin: 2px 0;
+      padding: 10px 12px;
+      border: none;
+      border-radius: var(--radius-control);
+      background: var(--fill-rest);
+      color: var(--fg-secondary);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition:
+        background var(--fast) var(--ease),
+        color var(--fast) var(--ease),
+        box-shadow var(--fast) var(--ease);
+    }
+    .navItem svg { width: 18px; height: 18px; flex: 0 0 auto; }
+    .navItem:hover { background: var(--fill-hover); color: var(--fg); }
+    .navItem:active { background: var(--fill-press); }
+    /* 选中：左侧主题色指示条 + 淡染底 + 文字变主题色（WinUI 选中态） */
+    .navItem.on {
+      background: var(--accent-soft);
+      color: var(--accent);
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .navItem:focus-visible {
+      outline: var(--focus-width) solid var(--focus-color);
+      outline-offset: -2px;
+    }
+
+    /* 右侧内容区 */
+    .main { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+
+    .pageHeader {
+      flex: 0 0 auto;
+      padding: 22px 28px 16px;
+      border-bottom: 0.5px solid var(--stroke);
+    }
+    .pageTitle { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+    .pageSub { margin-top: 4px; font-size: 13px; color: var(--fg-secondary); }
+
+    .scroll {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 20px 28px 32px;
+    }
+
+    /* 分类面板：默认只显示选中项 */
+    .category { display: none; }
+    .category[data-cat="appearance"] { display: block; }
+
+    /* 卡片：圆角 8px，实色底（普通窗口不需要真半透明） */
+    .card {
+      margin-bottom: 16px;
+      padding: 16px 18px;
+      background: var(--surface);
+      border: 0.5px solid var(--stroke);
+      border-radius: var(--radius-card);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+    .cardHead {
+      margin-bottom: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg-secondary);
+    }
+
+    .row { padding: 10px 0; }
+    .row + .row { border-top: 0.5px solid var(--stroke); }
+    .rowInline { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .rowText { flex: 1; min-width: 0; }
+    .rowLabel { font-size: 14px; }
+    .rowHint { margin-top: 3px; font-size: 12px; color: var(--fg-secondary); line-height: 1.45; }
+
+    /* 主题色格子 */
+    .accentGrid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 8px;
+      margin: 4px 0 12px;
+    }
+    .accentGrid i {
+      height: 32px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--stroke-control);
+      cursor: pointer;
+      transition: border-color var(--fast) var(--ease), outline-color var(--fast) var(--ease);
+    }
+    .accentGrid i:hover { border-color: var(--stroke-strong); }
+    .accentGrid i.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    /* 分段控件（明亮 / 暗色） */
+    .seg { display: flex; gap: 6px; }
+    .seg button {
+      flex: 1;
+      height: var(--ctl-h);
+      border: 1px solid var(--stroke-control);
+      border-radius: var(--radius-control);
+      background: var(--fill-rest);
+      color: var(--fg);
+      font: inherit;
+      cursor: pointer;
+      transition:
+        background var(--fast) var(--ease),
+        border-color var(--fast) var(--ease),
+        color var(--fast) var(--ease);
+    }
+    .seg button:hover { background: var(--fill-hover); }
+    .seg button:active { background: var(--fill-press); }
+    .seg button.on {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--on-accent);
+    }
+
+    .seg button:focus-visible,
+    .btn:focus-visible,
+    .switch:focus-visible,
+    .range:focus-visible {
+      outline: var(--focus-width) solid var(--focus-color);
+      outline-offset: 1px;
+    }
+
+    /* 开关 */
+    .switch {
+      position: relative;
+      flex: 0 0 auto;
+      width: 44px;
+      height: 24px;
+      padding: 0;
+      border: 1px solid var(--stroke-control);
+      border-radius: var(--radius-pill);
+      background: var(--fill-sunken);
+      cursor: pointer;
+      transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+    }
+    .switch i {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--fill-raised);
+      transition: transform var(--fast) var(--ease), background var(--fast) var(--ease);
+    }
+    .switch.on { background: var(--accent); border-color: var(--accent); }
+    .switch.on i { transform: translateX(20px); background: var(--on-accent); }
+
+    /* 三段胶囊（PPT 放映置底策略：自动开 / 自动关 / 继承） */
+    .seg { display: flex; flex: 0 0 auto; border: 1px solid var(--stroke-control); border-radius: var(--radius-control); overflow: hidden; background: var(--fill-raised); }
+    .seg button {
+      appearance: none; border: 0; background: transparent; color: var(--fg-secondary);
+      font: inherit; font-size: 13px; padding: 0 14px; height: 32px; cursor: pointer;
+      transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+    }
+    .seg button + button { border-left: 1px solid var(--stroke-control); }
+    .seg button:hover { background: var(--fill-hover); }
+    .seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .seg button:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
+    .seg button:disabled { opacity: .4; cursor: not-allowed; }
+    .seg button:disabled:hover { background: transparent; }
+
+    /* 次按钮 */
+    .btn {
+      flex: 0 0 auto;
+      height: 32px;
+      padding: 0 14px;
+      border: 1px solid var(--stroke-control);
+      border-radius: var(--radius-control);
+      background: var(--surface);
+      color: var(--fg);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background var(--fast) var(--ease);
+    }
+    .btn:hover { background: var(--fill-hover); }
+    .btn:active { background: var(--fill-press); }
+    .btn:disabled { color: var(--fg-disabled); cursor: default; }
+    /* 二次确认态（清除记录等危险操作）：描边 + 文字转危险色 */
+    .btn.btnDanger { border-color: var(--danger); color: var(--danger); }
+    .btn.btnDanger:hover { background: var(--danger-soft); }
+
+    /* ── AI 与联网页 ──
+       文本输入框一律「上文字、下输入框」竖排，不与说明文字并排 flex
+       （并排会被说明文字挤窄，一体机 300% 缩放下尤其明显）。 */
+    .field {
+      display: block;
+      width: 100%;
+      margin-top: 8px;
+      padding: 7px 10px;
+      border: 1px solid var(--stroke-control);
+      border-radius: var(--radius-control);
+      background: var(--fill-raised);
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.4;
+      transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+    }
+    .field::placeholder { color: var(--fg-disabled); }
+    .field:hover { border-color: var(--stroke-strong); }
+    /* 焦点环走内描边（项目统一约定：不用外发光/外阴影） */
+    .field:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: inset 0 0 0 1px var(--accent);
+    }
+
+    .rowHint code {
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--fill-sunken);
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 11.5px;
+    }
+
+    .providerList { display: flex; flex-direction: column; gap: 10px; padding: 10px 0; }
+    .providerCard {
+      padding: 12px 14px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-control);
+      background: var(--fill-sunken);
+    }
+    .pcHead {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .pcTitle { font-size: 13px; font-weight: 600; }
+    .pcIdx { font-size: 12px; color: var(--fg-secondary); }
+    .pcKeyState { margin-left: auto; font-size: 12px; color: var(--fg-secondary); }
+    .pcKeyState.on { color: var(--accent); font-weight: 600; }
+    .pcField { margin-bottom: 10px; }
+    .pcField > .pcLab {
+      display: block;
+      font-size: 12px;
+      color: var(--fg-secondary);
+      margin-bottom: 2px;
+    }
+    .pcFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .pcHint { font-size: 12px; color: var(--fg-secondary); min-width: 0; }
+    .providerList .seg { width: auto; }
+    .providerList .field { margin-top: 0; }
+
+    /* 滑块（主界面大小 / 手掌阈值）：轨道用凹槽色，把手用主题色 */
+    .range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      margin: 12px 0 2px;
+      border-radius: var(--radius-pill);
+      background: var(--fill-sunken);
+      outline: none;
+      cursor: pointer;
+    }
+    .range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 2px solid var(--surface);
+      box-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px rgba(0, 0, 0, 0.2);
+      cursor: grab;
+    }
+    .range::-webkit-slider-thumb:active { cursor: grabbing; }
+    .range::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 2px solid var(--surface);
+      cursor: grab;
+    }
+    .rangeVal { color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- 左侧导航：分类切换 -->
+    <nav class="nav">
+      <div class="brand">
+        <span class="logo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></svg>
+        </span>
+        <span class="name">AmengBoard</span>
+      </div>
+
+      <div class="navGroup">设置</div>
+      <button class="navItem on" type="button" data-cat="appearance">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 6 9.4a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 11 4.6V4.5a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16 6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 21.4 11H21.5a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></svg>
+        <span>外观</span>
+      </button>
+      <button class="navItem" type="button" data-cat="behavior">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20" /><path d="M2 12h20" /><path d="m4.9 4.9 14.2 14.2" /><path d="m19.1 4.9-14.2 14.2" /></svg>
+        <span>行为</span>
+      </button>
+      <button class="navItem" type="button" data-cat="eraser">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" /><path d="M22 21H7" /><path d="m5 11 9 9" /></svg>
+        <span>橡皮</span>
+      </button>
+      <button class="navItem" type="button" data-cat="shortcuts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h7v7H4z" /><path d="M13 4h7v4h-7z" /><path d="M13 12h7v8h-7z" /><path d="M4 15h7v5H4z" /></svg>
+        <span>快捷方式</span>
+      </button>
+      <button class="navItem" type="button" data-cat="speech">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><path d="M12 19v4" /><path d="M8 23h8" /></svg>
+        <span>语音</span>
+      </button>
+      <button class="navItem" type="button" data-cat="ai">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 1 3.6 10.8c-.5.4-.8 1-.8 1.6v.6H9.2v-.6c0-.6-.3-1.2-.8-1.6A6 6 0 0 1 12 3Z" /><path d="M9.2 18h5.6" /><path d="M10 21h4" /></svg>
+        <span>AI 与联网</span>
+      </button>
+    </nav>
+
+    <!-- 右侧内容 -->
+    <main class="main">
+      <header class="pageHeader">
+        <div class="pageTitle">设置</div>
+        <div class="pageSub">AmengBoard · 屏幕批注</div>
+      </header>
+
+      <div class="scroll">
+        <!-- 外观 -->
+        <section class="category" data-cat="appearance">
+          <div class="card">
+            <div class="cardHead">外观</div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">主题色</div>
+                <div class="rowHint">影响选中态、开关与强调文字</div>
+              </div>
+            </div>
+            <div class="accentGrid" id="accentGrid"></div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">明暗</div>
+                <div class="rowHint">不跟随系统：教室一体机的系统主题不可控，默认值必须确定</div>
+              </div>
+            </div>
+            <div class="seg" id="themeSeg">
+              <button type="button" data-theme-set="light">明亮</button>
+              <button type="button" data-theme-set="dark">暗色</button>
+            </div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">工具栏大小 <span class="rangeVal" id="scaleVal">100%</span></div>
+                <div class="rowHint">缩放悬浮球与工具栏（50%–200%，300% 一体机可调小）</div>
+              </div>
+              <input type="range" class="range" id="slideScale" min="50" max="200" step="5" value="100" />
+            </div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">AI 面板大小 <span class="rangeVal" id="aiScaleVal">100%</span></div>
+                <div class="rowHint">缩放 AI 助手悬浮窗（50%–200%）</div>
+              </div>
+              <input type="range" class="range" id="slideAiScale" min="50" max="200" step="5" value="100" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 行为 -->
+        <section class="category" data-cat="behavior">
+          <div class="card">
+            <div class="cardHead">行为</div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">自动冻结</div>
+                <div class="rowHint">启动后自动抓一帧屏幕当底图（下次启动生效）</div>
+              </div>
+              <button class="switch" id="swAutoFreeze" type="button" role="switch" aria-checked="false"><i></i></button>
+            </div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">开机自启动</div>
+                <div class="rowHint">登录后自动在后台运行</div>
+              </div>
+              <button class="switch" id="swAutostart" type="button" role="switch" aria-checked="false"><i></i></button>
+            </div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">穿透（打开悬浮球切回）</div>
+                <div class="rowHint">每次展开悬浮球先进入穿透（让路），选笔 / 橡皮才开写</div>
+              </div>
+              <button class="switch" id="swAutoThrough" type="button" role="switch" aria-checked="false"><i></i></button>
+            </div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">显示状态调试窗</div>
+                <div class="rowHint">批注层左上角的 live / 笔画数等调试信息，默认隐藏</div>
+              </div>
+              <button class="switch" id="swShowDebug" type="button" role="switch" aria-checked="false"><i></i></button>
+            </div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">工具栏自动置底（底部中央）</div>
+                <div class="rowHint">开启后工具栏固定在屏幕底部中央，类似希沃白板 / ICC-CE；同时隐藏「更多」按钮。立即生效</div>
+              </div>
+              <button class="switch" id="swDockBottom" type="button" role="switch" aria-checked="false"><i></i></button>
+            </div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">PPT 放映时工具栏置底</div>
+                <div class="rowHint">自动开 = 放映时强制置底（退出还原）；自动关 = 放映时保持悬浮；继承 = 完全跟随上面的「工具栏自动置底」开关</div>
+              </div>
+              <div class="seg" id="segPptDockBottom" role="radiogroup" aria-label="PPT 放映时工具栏置底">
+                <button type="button" data-val="on">自动开</button>
+                <button type="button" data-val="off">自动关</button>
+                <button type="button" data-val="inherit">继承</button>
+              </div>
+            </div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">PPT 放映时默认隐藏工具栏</div>
+                <div class="rowHint">
+                  进入 PPT 放映后隐藏主工具栏（含悬浮球），仅保留屏幕左右下角的翻页按钮。关闭则两者都显示。立即生效。
+                  <br />
+                  🔴 这是<b>默认值</b>：本次放映若装了希沃课堂助手等外部批注工具，
+                  可在「点页切换」面板里用「本次放映使用内置批注器」开关单独决定，
+                  不必改这里的全局设置。
+                </div>
+              </div>
+              <button class="switch" id="swPptHideToolbar" type="button" role="switch" aria-checked="false"><i></i></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 橡皮：班级里要能现场微调，所以全部做成滑块/开关（不用重编） -->
+        <section class="category" data-cat="eraser">
+          <div class="card">
+            <div class="cardHead">手掌 → 大橡皮</div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">橡皮监测方式</div>
+                <div class="rowHint">并发点数：靠多指数量判手掌；接触面积：靠触点上报的接触面积判（教室机实测后再切）；两者兼具：同时满足或满足其一</div>
+              </div>
+              <div class="seg" id="segEraserDetect">
+                <button type="button" data-detect="contacts">并发点数</button>
+                <button type="button" data-detect="area">接触面积</button>
+                <button type="button" data-detect="both">两者兼具</button>
+              </div>
+            </div>
+
+            <div class="row" id="bothModeRow" style="display:none">
+              <div class="rowText">
+                <div class="rowLabel">两者兼具时</div>
+                <div class="rowHint">同时满足：两种信号都达标才算手掌；满足其一：任一达标即可</div>
+              </div>
+              <div class="seg" id="segBothMode">
+                <button type="button" data-mode="and">同时满足</button>
+                <button type="button" data-mode="or">满足其一</button>
+              </div>
+            </div>
+
+            <!-- 滑块一律「上面文字、下面滑块」竖排（用普通 .row，不加 rowInline）：
+                 .range 是 width:100% 的滑块，进了 flex 行会把旁边的文字压成一个字一行。 -->
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">手掌触发大小 <span class="rangeVal" id="palmSizeVal">100%</span></div>
+                <div class="rowHint">被判为大橡皮的最小手掌尺寸。调大 = 更难触发（避免小手掌误碰），调小 = 更灵敏（10%–250%）</div>
+              </div>
+              <input type="range" class="range" id="rngPalmSize" min="10" max="250" step="5" value="100" />
+            </div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">手掌触点阈值 <span class="rangeVal" id="palmVal">5</span></div>
+                <div class="rowHint">并发触点数达到此值才可能判为手掌（3–10）</div>
+              </div>
+              <input type="range" class="range" id="rngPalm" min="3" max="10" step="1" value="5" />
+            </div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">最小触点尺寸 <span class="rangeVal" id="minTouchVal">12 px</span></div>
+                <div class="rowHint">全局去噪层：低于此尺寸的触点视为伪触点/噪声。无论选「并发点数 / 接触面积 / 两者兼具」哪种监测方式，都先过本阈值——抖动小点不计入并发点数、不进包围盒、也不进接触面积。与多点判定共存，现场先开调试窗看实机触点大小再设（0–200 px）</div>
+              </div>
+              <input type="range" class="range" id="rngMinTouch" min="0" max="200" step="1" value="12" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="cardHead">橡皮大小与位置</div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">橡皮二次缩放 <span class="rangeVal" id="eraserGainVal">100%</span></div>
+                <div class="rowHint">拟合圆直径 → 橡皮短边的放大倍数。短边与长边始终等比跟涨，不会单边拉伸（30%–250%）</div>
+              </div>
+              <input type="range" class="range" id="rngEraserGain" min="30" max="250" step="5" value="100" />
+            </div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">橡皮偏移 X <span class="rangeVal" id="eraserDxVal">0 px</span></div>
+                <div class="rowHint">橡皮中心相对拟合圆圆心的横向偏移（-150 ~ 150 px）</div>
+              </div>
+              <input type="range" class="range" id="rngEraserDx" min="-150" max="150" step="1" value="0" />
+            </div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">橡皮偏移 Y <span class="rangeVal" id="eraserDyVal">0 px</span></div>
+                <div class="rowHint">纵向偏移（-150 ~ 150 px）。手掌贴在屏幕上时，"手感中心"常常和几何中心差一点</div>
+              </div>
+              <input type="range" class="range" id="rngEraserDy" min="-150" max="150" step="1" value="0" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 快捷方式 -->
+        <section class="category" data-cat="shortcuts">
+          <div class="card">
+            <div class="cardHead">快捷方式</div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">桌面快捷方式</div>
+                <div class="rowHint" id="shortcutHint">在桌面放一个启动图标</div>
+              </div>
+              <button class="btn" id="btnShortcut" type="button">创建</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 语音 -->
+        <section class="category" data-cat="speech">
+          <div class="card">
+            <div class="cardHead">语音识别引擎</div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">识别引擎</div>
+                <div class="rowHint">auto = 按已装模型自动选；SenseVoice 精度高、加载慢；Vosk 轻量，低配机回退</div>
+              </div>
+            </div>
+            <div class="row">
+              <div class="seg" id="segEngine" role="radiogroup" aria-label="语音识别引擎">
+                <button type="button" data-engine="auto">自动</button>
+                <button type="button" data-engine="sensevoice">SenseVoice</button>
+                <button type="button" data-engine="vosk">Vosk</button>
+              </div>
+            </div>
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">引擎可用性</div>
+                <div class="rowHint" id="engineStatus">检测中…</div>
+              </div>
+            </div>
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">降噪（GTCRN）</div>
+                <div class="rowHint" id="denoiseHint">抑制空调/风扇等稳态噪声；对人声干扰效果有限。开降噪后短句会多约 0.5s 停顿</div>
+              </div>
+              <button class="switch" id="swDenoise" type="button" role="switch" aria-checked="false"><i></i></button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="cardHead">语音模型</div>
+
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">当前模型位置</div>
+                <div class="rowHint" id="speechModelPath">读取中…</div>
+              </div>
+            </div>
+
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">清除模型目录记录</div>
+                <div class="rowHint" id="speechClearHint">删除 speech-model.json 记录后，若程序装在含中文目录，会重新弹出「模型存放位置」窗口</div>
+              </div>
+              <button class="btn" id="btnClearSpeech" type="button">清除</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- AI 与联网 -->
+        <section class="category" data-cat="ai">
+          <div class="card">
+            <div class="cardHead">配置目录</div>
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">数据目录</div>
+                <div class="rowHint" id="aiDataDir">读取中…</div>
+              </div>
+            </div>
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">打开配置目录</div>
+                <div class="rowHint">AI 密钥在 <code>ai\auth.json</code>，厂商配置在 <code>ai\config.toml</code>，联网 Key 在 <code>Websearch.json</code></div>
+              </div>
+              <button class="btn" id="btnOpenDataDir" type="button">打开</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="cardHead">联网搜索（柏查）</div>
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">接口地址</div>
+                <div class="rowHint">一般不用改（默认官方地址）</div>
+              </div>
+              <input type="text" class="field" id="inBochaBase" placeholder="https://api.bochaai.com/v1/web-search" />
+            </div>
+            <div class="row">
+              <div class="rowText">
+                <div class="rowLabel">API Key</div>
+                <div class="rowHint" id="bochaKeyHint">未配置时联网搜索不可用</div>
+              </div>
+              <input type="password" class="field" id="inBochaKey" placeholder="sk-…（留空表示不改）" />
+            </div>
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">保存联网配置</div>
+                <div class="rowHint" id="bochaSaveHint">写入 Websearch.json，立即生效</div>
+              </div>
+              <button class="btn" id="btnSaveBocha" type="button">保存</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="cardHead">AI 厂商</div>
+            <div id="aiProviderList" class="providerList"></div>
+            <div class="row rowInline">
+              <div class="rowText">
+                <div class="rowLabel">新增厂商</div>
+                <div class="rowHint">追加一家 OpenAI 兼容厂商（如 GLM、Kimi）</div>
+              </div>
+              <button class="btn" id="btnAddProvider" type="button">添加</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="/src/settings.js"></script>
+</body>
+</html>

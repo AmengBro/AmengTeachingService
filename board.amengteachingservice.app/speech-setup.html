@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AmengBoard 语音模型存放位置</title>
+  <style>
+    /* ============================================================
+       设计令牌：与 settings.html 保持一致（WinUI / Fluent）。
+       ============================================================ */
+    :root {
+      --accent: #1D9E75;
+      --accent-hover: #17886A;
+      --accent-press: #137458;
+      --accent-soft: #E1F5EE;
+      --on-accent: #FFFFFF;
+
+      --fg: #1A1A1A;
+      --fg-secondary: #5F5E5A;
+      --fg-disabled: rgba(0, 0, 0, 0.34);
+
+      --bg: #F3F3F3;
+      --surface: #FFFFFF;
+      --stroke: rgba(0, 0, 0, 0.08);
+      --stroke-control: rgba(0, 0, 0, 0.10);
+      --stroke-strong: rgba(0, 0, 0, 0.16);
+
+      --fill-hover: rgba(0, 0, 0, 0.045);
+      --fill-sunken: #E6E6E6;
+
+      --radius-control: 4px;
+      --radius-card: 8px;
+
+      --ctl-h: 40px;
+      --fast: 0.167s;
+      --ease: cubic-bezier(0, 0, 0, 1);
+      --focus-color: var(--accent);
+
+      --danger: #C42B1C;
+      --danger-soft: #FDF3F4;
+    }
+    /* 跟随 App 主题（与设置页 / AI 面板一致），不再只跟系统 prefers-color-scheme。
+       强调色令牌由 applyTheme 在 JS 里按明暗算好写进内联样式，这里只管非强调色令牌。 */
+    [data-theme="dark"] {
+      --accent-soft: #123A31;
+      --fg: #F3F3F3;
+      --fg-secondary: #A7A6A3;
+      --fg-disabled: rgba(255, 255, 255, 0.36);
+      --bg: #202020;
+      --surface: #2C2C2C;
+      --stroke: rgba(255, 255, 255, 0.08);
+      --stroke-control: rgba(255, 255, 255, 0.12);
+      --stroke-strong: rgba(255, 255, 255, 0.18);
+      --fill-hover: rgba(255, 255, 255, 0.06);
+      --fill-sunken: #383838;
+      --danger: #FF99A4;
+      --danger-soft: #3A2326;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* 🔴 铁律：.err/.progressArea/.doneArea 都是 display:flex，作者样式会盖过
+       hidden 属性的 UA display:none —— 结果「空错误条」「完成后的 0% 进度条」
+       全都关不掉（2026-09-26 实测截图）。这里一把兜住所有 hidden 用法。 */
+    [hidden] { display: none !important; }
+
+    body {
+      font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 14px;
+      -webkit-user-select: none; user-select: none;
+    }
+
+    .wrap {
+      padding: 24px 28px 20px;
+      display: flex; flex-direction: column; gap: 14px;
+      height: 100vh;
+    }
+
+    /* ── 顶部提示区：图标 + 标题 + 说明 ── */
+    .hero { display: flex; gap: 14px; align-items: flex-start; }
+    .heroIcon {
+      flex: 0 0 auto;
+      width: 40px; height: 40px; border-radius: 10px;
+      background: var(--accent-soft); color: var(--accent);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .heroIcon svg { width: 22px; height: 22px; }
+    .hero h1 { font-size: 17px; font-weight: 600; margin-bottom: 5px; }
+    .hero p { font-size: 13px; line-height: 1.55; color: var(--fg-secondary); }
+    .hero code {
+      font-family: Consolas, monospace; font-size: 12px;
+      background: var(--fill-sunken); padding: 1px 5px; border-radius: 4px;
+    }
+
+    /* ── 输入框（Fluent TextBox 风格：下划线态）── */
+    .fieldLabel { font-size: 13px; font-weight: 600; }
+    .textBox {
+      width: 100%; height: var(--ctl-h);
+      padding: 0 12px;
+      font-size: 13.5px; font-family: Consolas, "Microsoft YaHei UI", monospace;
+      color: var(--fg);
+      background: var(--surface);
+      border: 1px solid var(--stroke-control);
+      border-bottom: 1px solid var(--stroke-strong);
+      border-radius: var(--radius-control);
+      outline: none;
+      transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+      -webkit-user-select: text; user-select: text;
+    }
+    .textBox:hover { background: var(--fill-hover); border-color: var(--stroke-strong); }
+    .textBox:focus { border-bottom: 2px solid var(--accent); padding-bottom: 0; }
+    .textBox:disabled { color: var(--fg-disabled); background: var(--fill-sunken); }
+
+    /* ── 错误行 ── */
+    .err {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 12px; border-radius: var(--radius-card);
+      background: var(--danger-soft); color: var(--danger);
+      font-size: 12.5px; line-height: 1.4;
+      border: 0.5px solid var(--danger);
+    }
+    .err svg { flex: 0 0 auto; width: 15px; height: 15px; }
+
+    /* ── 搬运进度区 ── */
+    .progressArea { display: flex; flex-direction: column; gap: 8px; }
+    .progressHead {
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 12.5px; color: var(--fg-secondary);
+    }
+    .progressPct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }
+    .bar {
+      height: 6px; border-radius: 3px;
+      background: var(--fill-sunken); overflow: hidden;
+    }
+    .barFill {
+      height: 100%; width: 0%;
+      background: var(--accent); border-radius: 3px;
+      transition: width 0.2s var(--ease);
+    }
+
+    /* ── 完成区 ── */
+    .doneArea {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 14px; border-radius: var(--radius-card);
+      background: var(--accent-soft); border: 0.5px solid var(--accent);
+    }
+    .doneArea svg { flex: 0 0 auto; width: 17px; height: 17px; color: var(--accent); }
+    .doneArea .doneMain { font-size: 13.5px; font-weight: 600; color: var(--accent); }
+    .donePath {
+      font-family: Consolas, monospace; font-size: 11.5px;
+      color: var(--fg-secondary);
+      word-break: break-all; -webkit-user-select: text; user-select: text;
+    }
+
+    /* ── 底部按钮区 ── */
+    footer {
+      margin-top: auto;
+      display: flex; align-items: center; gap: 10px;
+    }
+    button {
+      height: var(--ctl-h); padding: 0 22px;
+      font-size: 13.5px; font-weight: 600;
+      border: none; border-radius: var(--radius-control);
+      cursor: pointer;
+      transition: background var(--fast) var(--ease);
+    }
+    button:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
+    .btnPrimary { background: var(--accent); color: var(--on-accent); }
+    .btnPrimary:hover { background: var(--accent-hover); }
+    .btnPrimary:active { background: var(--accent-press); }
+    .btnPrimary:disabled { background: var(--fill-sunken); color: var(--fg-disabled); cursor: default; }
+    .btnSecondary {
+      background: var(--surface); color: var(--fg);
+      border: 1px solid var(--stroke-strong);
+    }
+    .btnSecondary:hover { background: var(--fill-hover); }
+    .skipHint { margin-left: auto; font-size: 11.5px; color: var(--fg-disabled); }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="hero">
+      <span class="heroIcon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      </span>
+      <div>
+        <h1>检测到中文安装目录</h1>
+        <p>程序当前安装在含中文的目录，语音识别组件可能无法读取模型文件。<br />请指定一个<b>纯英文路径</b>用于存放语音模型（约 65 MB），例如 <code>D:\.amengboardthird</code>。</p>
+      </div>
+    </div>
+
+    <label class="fieldLabel" for="dirInput">模型存放目录</label>
+    <input id="dirInput" class="textBox" type="text" value="D:\.amengboardthird" spellcheck="false" />
+    <div class="err" id="errLine" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+      <span id="errText"></span>
+    </div>
+
+    <section class="progressArea" id="progressArea" hidden>
+      <div class="progressHead">
+        <span id="progressText">正在搬运模型…</span>
+        <span class="progressPct" id="progressPct">0%</span>
+      </div>
+      <div class="bar"><div class="barFill" id="barFill"></div></div>
+    </section>
+
+    <section class="doneArea" id="doneArea" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+      <div>
+        <div class="doneMain">模型已就位</div>
+        <div class="donePath" id="donePath"></div>
+      </div>
+    </section>
+
+    <footer>
+      <button id="btnOk" class="btnPrimary" type="button">开始搬运</button>
+      <button id="btnFinish" class="btnSecondary" type="button" hidden>完成</button>
+      <span class="skipHint">直接关闭窗口 = 跳过，程序将自动选择系统目录存放</span>
+    </footer>
+  </main>
+  <script type="module" src="/src/speech-setup.js"></script>
+</body>
+</html>

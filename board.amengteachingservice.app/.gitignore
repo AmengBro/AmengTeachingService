@@ -1,0 +1,25 @@
+node_modules
+dist
+*.log
+
+# 运行时数据目录（草稿与截图）
+.amengboard
+
+# 离线语音识别资产（约 460 MB，不进版本库）
+# 这是模型与运行库的**唯一真相来源**：target/ 下的运行副本随时可用
+#   pwsh -File tools/deploy-speech-assets.ps1
+# 还原；stt/ 本身丢了才需要按文档重新下载。
+# 获取方式见 docs/语音识别-对接文档-定稿.md 第〇/二节
+stt/
+
+# 改前手工备份（入 git 前就已存在，仓库有版本历史后不再需要）
+backup/
+
+# 图标生成脚本的自动备份（tools/gen_icons.py 每次运行会刷新它）
+src-tauri/icons.bak/
+
+# 误放的 exe 副本（target/release 里已有同一个），别进仓库
+src-tauri/ameng_q5/
+
+# 交付用截图产物（可随时从程序重新生成，不进版本库）
+outputs/*.png

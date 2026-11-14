@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AmengBoard Ink</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      /* 触摸屏关键：禁止浏览器把多指触摸当成滚动手势，否则会触发 pointercancel 掐断笔画（断触）。 */
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      overscroll-behavior: none;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      display: block;
+      /* 画布本身也关掉手势识别，确保红外屏多触点稳定不丢。 */
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    /* 冻结底图：垫在批注层之下，平时隐藏 */
+    #bg { display: none; z-index: 0; }
+    #ink { z-index: 1; }
+
+    /* ── 黑板模式（截图「插入」自动进入）─────────────────────────
+       层级：DOM 顺序 + 显式 z-index 一起守：
+         #bg(0) < #bbBg(0，DOM 在后) < #bbLayer(1，DOM 在 #ink 前) < #ink(1)
+         < #eraserCursor(4) < #bbExit/#bbSave(8) < #captureOverlay(10)
+       背景色只有一个来源：ink.js 的 BB_BG 常量（这里不写死颜色，由 JS 落到
+       元素上），避免「合成落盘用的颜色」与「屏幕上看到的颜色」出现两份。 */
+    #bbBg {
+      position: absolute;
+      inset: 0;
+      display: none;
+      z-index: 0;
+    }
+    #bbLayer {
+      position: absolute;
+      inset: 0;
+      display: none;
+      z-index: 1;
+      overflow: hidden;
+    }
+    /* 贴在黑板上的图片：可任意拖拽。宽高由 JS 按原图比例算好写死，
+       CSS 不参与定尺寸，避免和 getBoundingClientRect 的合成结果打架。 */
+    #bbLayer img {
+      position: absolute;
+      display: block;
+      border-radius: 4px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+    }
+    #bbLayer img.dragging {
+      cursor: grabbing;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+    }
+    /* 被选中的贴图：虚线外框（outline 不占布局，不会把图片挤动） */
+    #bbLayer img.selected {
+      outline: 1.5px dashed #1D9E75;
+      outline-offset: 2px;
+    }
+
+    /* 选中贴图的 8 向缩放手柄：**纯视觉**，命中判定走 ink.js 的坐标数学
+       （自己 pointer-events:none，否则会把画布的指针事件吃掉）。
+       层级：与 #bbLayer 同为 1，DOM 在其后 → 压住图片；#ink(1, 更靠后) 又在它之上，
+       但 #ink 是透明的，所以手柄看得见、也照样不抢事件。 */
+    #bbHandles {
+      position: absolute;
+      display: none;
+      z-index: 1;
+      pointer-events: none;
+    }
+    #bbHandles.on { display: block; }
+    #bbHandles i {
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      box-sizing: border-box;
+      background: #1D9E75;
+      border: 1.5px solid #fff;
+      border-radius: 2px;
+    }
+    #bbHandles i[data-h="nw"] { left: -6px; top: -6px; }
+    #bbHandles i[data-h="n"]  { left: 50%; top: -6px; margin-left: -5.5px; }
+    #bbHandles i[data-h="ne"] { right: -6px; top: -6px; }
+    #bbHandles i[data-h="w"]  { left: -6px; top: 50%; margin-top: -5.5px; }
+    #bbHandles i[data-h="e"]  { right: -6px; top: 50%; margin-top: -5.5px; }
+    #bbHandles i[data-h="sw"] { left: -6px; bottom: -6px; }
+    #bbHandles i[data-h="s"]  { left: 50%; bottom: -6px; margin-left: -5.5px; }
+    #bbHandles i[data-h="se"] { right: -6px; bottom: -6px; }
+
+    /* 黑板模式的两个常驻按钮：退出（左下）、保存批注（右下）。
+       刻意放在批注层**自己的 DOM** 里——这层是透明的全屏覆盖层，按钮跟着它
+       一起走；「保存批注」走 canvas 合成落盘（不抓屏），所以按钮不会被拍进图里。 */
+    #bbExit,
+    #bbSave {
+      position: absolute;
+      display: none;
+      z-index: 8;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1;
+      padding: 11px 20px;
+      border: 0.5px solid rgba(255, 255, 255, 0.28);
+      border-radius: 8px;
+      background: rgba(28, 28, 30, 0.82);
+      color: #fff;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    #bbExit { left: 18px; bottom: 18px; }
+    #bbSave { right: 18px; bottom: 18px; background: #1D9E75; border-color: rgba(255, 255, 255, 0.42); }
+    #bbExit:hover { background: rgba(50, 50, 54, 0.92); }
+    #bbSave:hover { background: #22B486; }
+    /* 焦点环走 inset（外阴影一律不用，也无外扩） */
+    #bbExit:focus-visible,
+    #bbSave:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: -2px;
+    }
+
+    /* 冻结态提示条：顶中位置，不挡操作 */
+    #freezeTag {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      color: #fff;
+      background: rgba(29, 158, 117, 0.92);
+      border: 0.5px solid rgba(255, 255, 255, 0.5);
+      border-radius: 999px;
+      padding: 6px 16px;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    /* 橡皮指示器：**矩形**（不是圆）。
+       拟合出来的那个圆只负责「定位」—— 圆心当橡皮中心、直径当矩形**短边**；
+       矩形长边由短边按固定比例等比推出，所以永远不会被单边拉伸。
+       填充用近乎不透明的白 —— 它表达的是「这一块会被擦掉」，半透明反而说不清边界。 */
+    #eraserCursor {
+      position: absolute;
+      display: none;
+      /* 🔴 必须显式给 z-index：#ink 画布是 z-index:1，本元素若留 auto 就会被画在
+         画布**下面**，表现为「大橡皮指示器看不见 / 像全透明」（实机反馈）。
+         层级约定：#bg 0 < #ink 1 < #eraserCursor 4 < #freezeTag/#capTag 5。 */
+      z-index: 4;
+      box-sizing: border-box;
+      border: 1.5px solid rgba(20, 20, 20, 0.9);
+      background: rgba(255, 255, 255, 0.92);
+      border-radius: 8px;   /* 走 WinUI 的卡片圆角（8px），不是控件的 4px */
+      pointer-events: none;
+    }
+    /* 中间两条竖线：让它一眼像"橡皮"，也标出短边方向的中心 */
+    #eraserCursor::before,
+    #eraserCursor::after {
+      content: "";
+      position: absolute;
+      top: 14%;
+      bottom: 14%;
+      width: 1.5px;
+      left: 50%;
+      background: rgba(20, 20, 20, 0.9);
+      border-radius: 1px;
+    }
+    #eraserCursor::before { margin-left: -6px; }
+    #eraserCursor::after { margin-left: 4.5px; }
+    /* 临时手势（手掌 / 右键）用虚线描边，和「选中了橡皮工具」一眼可分 */
+    #eraserCursor.gesture { border-style: dashed; }
+
+    #hud {
+      position: absolute;
+      left: 16px;
+      top: 16px;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.8;
+      color: #0C447C;
+      background: rgba(230, 241, 251, 0.92);
+      border: 0.5px solid #85B7EB;
+      border-radius: 8px;
+      padding: 10px 14px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #hud b { font-weight: 500; }
+    .yes { color: #0F6E56; }
+    .no { color: #A32D2D; }
+
+    /* ── 框选截图覆盖层（dock「更多→截图」与 AI 面板「截图」共用）──────
+       全屏、置于画布之上，接管指针事件（画笔绑在 canvas 上，因此不受影响）。
+       选区用 #capRect 的巨额外阴影把「选区外」压暗，选区本身保持透亮。
+       两种模式见 ink.js 的 beginCapture 注释。 */
+    #captureOverlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      z-index: 10;
+      cursor: crosshair;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #captureOverlay.on { display: block; }
+    #capRect {
+      position: absolute;
+      display: none;
+      border: 1.5px solid #1D9E75;
+      border-radius: 2px;
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.38);
+      pointer-events: none;
+    }
+    /* 四角四边共 8 个手柄：**只有视觉提示作用**，命中判定走 ink.js 里的坐标数学
+       （pointer-events 是继承属性，#capRect 的 none 会被它们继承，所以不会自己吃掉事件）。 */
+    #capRect .capH {
+      position: absolute;
+      display: none;
+      width: 9px;
+      height: 9px;
+      box-sizing: border-box;
+      background: #1D9E75;
+      border: 1.5px solid #fff;
+      border-radius: 2px;
+    }
+    #capRect.adjustable .capH { display: block; }
+    #capRect.adjustable .capH[data-h="nw"] { left: -5px; top: -5px; }
+    #capRect.adjustable .capH[data-h="n"]  { left: 50%; top: -5px; margin-left: -4.5px; }
+    #capRect.adjustable .capH[data-h="ne"] { right: -5px; top: -5px; }
+    #capRect.adjustable .capH[data-h="w"]  { left: -5px; top: 50%; margin-top: -4.5px; }
+    #capRect.adjustable .capH[data-h="e"]  { right: -5px; top: 50%; margin-top: -4.5px; }
+    #capRect.adjustable .capH[data-h="sw"] { left: -5px; bottom: -5px; }
+    #capRect.adjustable .capH[data-h="s"]  { left: 50%; bottom: -5px; margin-left: -4.5px; }
+    #capRect.adjustable .capH[data-h="se"] { right: -5px; bottom: -5px; }
+    /* 「保存 / 取消 / 插入」浮条：贴在选区**外侧**中部，下方放不下会自动翻到上方 */
+    #capTools {
+      position: absolute;
+      display: none;
+      gap: 6px;
+      padding: 6px;
+      border-radius: 10px;
+      background: rgba(28, 28, 30, 0.92);
+      border: 0.5px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      z-index: 2;
+      white-space: nowrap;
+    }
+    #capTools button {
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1;
+      padding: 7px 16px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: #fff;
+      cursor: pointer;
+    }
+    #capTools button:hover { background: rgba(255, 255, 255, 0.14); }
+    #capTools button.primary { background: #1D9E75; }
+    #capTools button.primary:hover { background: #22B486; }
+    #capTag {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      color: #fff;
+      background: rgba(29, 158, 117, 0.92);
+      border: 0.5px solid rgba(255, 255, 255, 0.5);
+      border-radius: 999px;
+      padding: 6px 16px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    /* 彩蛋提示 toast（点翻页小窗的页码弹出），底中位置 */
+    #pptToast {
+      position: absolute;
+      left: 50%;
+      bottom: 84px;
+      transform: translateX(-50%) translateY(8px);
+      max-width: 80vw;
+      padding: 10px 16px;
+      background: rgba(255, 255, 255, 0.95);
+      border: 0.5px solid rgba(0, 0, 0, 0.08);
+      border-radius: 8px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+      color: #1A1A1A;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.4;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.167s cubic-bezier(0, 0, 0, 1), transform 0.167s cubic-bezier(0, 0, 0, 1);
+      z-index: 7;
+    }
+    #pptToast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+  <body>
+  <canvas id="bg"></canvas>
+  <!-- 黑板层：背景色板 + 贴图容器（都在批注层窗口内，顺序即层序） -->
+  <div id="bbBg"></div>
+  <div id="bbLayer"></div>
+  <!-- 选中贴图的缩放手柄（跟在被选中的那张图后面，纯视觉、不接事件） -->
+  <div id="bbHandles">
+    <i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i>
+    <i data-h="w"></i><i data-h="e"></i>
+    <i data-h="sw"></i><i data-h="s"></i><i data-h="se"></i>
+  </div>
+  <canvas id="ink"></canvas>
+  <div id="freezeTag">已冻结 · 可批注</div>
+  <div id="eraserCursor"></div>
+
+  <!-- 黑板模式的两个按钮：左下角退出、右下角保存批注 -->
+  <button id="bbExit" type="button">退出</button>
+  <button id="bbSave" type="button">保存批注</button>
+
+  <div id="hud">
+    <div>批注层 <b>ink</b> ｜ 本窗口能否收到指针事件：<b id="live" class="yes">能</b></div>
+    <div>pointerdown 次数：<b id="downs">0</b> ｜ 移动采样点数：<b id="pts">0</b></div>
+    <div>穿透状态：<b id="ct">关闭（可书写）</b></div>
+    <div>笔画数：<b id="strokes">0</b> ｜ 可撤销：<b id="undoN">0</b> ｜ 可重做：<b id="redoN">0</b> ｜ 触点：<b id="touchN">0</b></div>
+    <div>触点尺寸(w×h@压力，x=被最小触点尺寸过滤)：<b id="touchDims">-</b> ｜ 有效：<b id="touchValid">0</b></div>
+  </div>
+
+  <!-- 框选截图覆盖层：dock「更多 → 截图」或 AI 面板「截图」时显示 -->
+  <div id="captureOverlay">
+    <div id="capRect">
+      <i class="capH" data-h="nw"></i><i class="capH" data-h="n"></i><i class="capH" data-h="ne"></i>
+      <i class="capH" data-h="w"></i><i class="capH" data-h="e"></i>
+      <i class="capH" data-h="sw"></i><i class="capH" data-h="s"></i><i class="capH" data-h="se"></i>
+    </div>
+    <div id="capTools">
+      <button id="capBtnSave" class="primary" type="button">保存</button>
+      <button id="capBtnCancel" type="button">取消</button>
+      <button id="capBtnInsert" type="button">插入</button>
+    </div>
+    <div id="capTag">拖拽框选区域 · Esc 取消</div>
+  </div>
+
+  <!-- PPT 彩蛋 toast：点翻页小窗的页码时由 ink.js 弹出（不抢操作） -->
+  <div id="pptToast"></div>
+
+  <script type="module" src="/src/ink.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# 统一按文本处理，提交时统一转 LF，避免 Windows 上的 CRLF 反复制造
+# 「整文件被改写」的假 diff（这台开发机上的文件多为 CRLF）
+* text=auto eol=lf
+
+# 二进制资源不做换行转换
+*.png binary
+*.ico binary
+*.icns binary
+*.woff binary
+*.woff2 binary

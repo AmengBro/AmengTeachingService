@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AmengBoard AI 助手</title>
+  <style>
+    /* ============================================================
+       布局参照豆包悬浮窗：透明无边框窗口 + 圆角卡片。
+       配色/圆角/动效走项目令牌（与 dock.html / settings.html 同源），
+       主题色与明暗由 theme.js 写入，跟随主界面。
+       ============================================================ */
+    :root {
+      --accent: #1D9E75;
+      --accent-hover: #17886A;
+      --accent-press: #137458;
+      --accent-soft: #E1F5EE;
+      --on-accent: #FFFFFF;
+
+      --fg: #1A1A1A;
+      --fg-secondary: #5F5E5A;
+
+      --bg: #F7F7F7;
+      --surface: #FFFFFF;
+      --stroke: rgba(0, 0, 0, 0.08);
+      --stroke-control: rgba(0, 0, 0, 0.10);
+
+      --fill-hover: rgba(0, 0, 0, 0.045);
+      --fill-press: rgba(0, 0, 0, 0.085);
+      --fill-sunken: #ECECEC;
+      --highlight: rgba(255, 255, 255, 0.65);
+
+      --bubble-user: var(--accent);
+      --bubble-ai: #F2F2F2;
+      --bubble-err-bg: #FDECEC;
+      --bubble-err-fg: #A32D2D;
+      --bubble-err-stroke: rgba(163, 45, 45, 0.28);
+
+      --radius-card: 14px;
+      --radius-inner: 12px;
+      --radius-pill: 999px;
+
+      --fast: 0.167s;
+      --ease: cubic-bezier(0, 0, 0, 1);
+      --focus-color: var(--accent);
+      /* R1：AI 面板缩放因子，由 ai.js 写入（调试用）。.panel 用 zoom + 反向尺寸承接。 */
+      --ai-scale: 1;
+    }
+
+    [data-theme="dark"] {
+      --accent-soft: #123A31;
+      --fg: #F3F3F3;
+      --fg-secondary: #A7A6A3;
+      --bg: #262626;
+      --surface: #1F1F1F;
+      --stroke: rgba(255, 255, 255, 0.09);
+      --stroke-control: rgba(255, 255, 255, 0.13);
+      --fill-hover: rgba(255, 255, 255, 0.06);
+      --fill-press: rgba(255, 255, 255, 0.10);
+      --fill-sunken: #333333;
+      --highlight: rgba(255, 255, 255, 0.10);
+      --bubble-ai: #303030;
+      --bubble-err-bg: #3A2323;
+      --bubble-err-fg: #F2B8B5;
+      --bubble-err-stroke: rgba(242, 184, 181, 0.28);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: transparent;   /* 透明窗口：圆角外露出桌面 */
+      color: var(--fg);
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+      overflow: hidden;
+    }
+
+    /* 圆角卡片本体：贴满窗口，圆角处透明 */
+    .panel {
+      position: absolute;
+      top: 0;
+      left: 0;
+      /* R1：缩放调试。transform 不参与布局，先按 1/scale 布局、再整体放大，
+         净尺寸严格等于视口，不可能溢出、不可能出滚动条。
+         （旧 zoom 方案在 WebView2 里与百分比布局/滚动条互相打架，真机 150% 直接爆版） */
+      width: calc(100vw / var(--ai-scale, 1));
+      height: calc(100vh / var(--ai-scale, 1));
+      transform: scale(var(--ai-scale, 1));
+      transform-origin: 0 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border: 0.5px solid var(--stroke);
+      border-radius: var(--radius-card);
+      overflow: hidden;
+    }
+
+    /* 顶栏：**只是功能按钮栏**（目前只有「历史会话」一个按钮），
+       不是标题栏 —— 标题栏是系统的那个。
+       拖动/缩放/关闭全部交给系统标题栏，这里既无自绘拖动逻辑（2026-10-25 拆成
+       独立程序时整段删了，见 src/ai.js 的说明），也无自绘关闭按钮（2026-10-25 删，
+       否则和系统 X 凑成「两个关闭按钮」）。 */
+    .topbar {
+      flex: 0 0 auto;
+      height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px;
+      /* 按钮栏不参与文本选择（避免双击标题区域把文字选起来） */
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .topBtn {
+      width: 28px; height: 28px;
+      display: flex; align-items: center; justify-content: center;
+      border: none; border-radius: 8px;
+      background: transparent; color: var(--fg-secondary);
+      cursor: pointer;
+      transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+    }
+    .topBtn:hover { background: var(--fill-hover); color: var(--fg); }
+    .topBtn:active { background: var(--fill-press); }
+    .topBtn svg { width: 16px; height: 16px; }
+    /* 🔴 `.closeBtn` 样式已删（2026-10-25）：自绘关闭按钮去掉了，
+       关闭交给系统标题栏的 X。 */
+
+    /* 内容滚动区 */
+    .body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    /* ── 空态：大标题 + 推荐 ── */
+    .hero { padding: 6px 22px 22px; }
+    .heroTitle {
+      margin: 6px 0 18px;
+      font-size: 26px;
+      font-weight: 600;
+      line-height: 1.35;
+      letter-spacing: -0.01em;
+      text-align: center;
+    }
+
+    .recoLabel {
+      margin-bottom: 10px;
+      font-size: 13px;
+      color: var(--fg-secondary);
+    }
+    .recoList { display: flex; flex-direction: column; gap: 10px; }
+    .recoCard {
+      width: 100%;
+      padding: 14px 16px;
+      border: 0.5px solid var(--stroke);
+      border-radius: var(--radius-inner);
+      background: var(--surface);
+      color: var(--fg);
+      font: inherit;
+      font-size: 14px;
+      text-align: left;
+      cursor: pointer;
+      transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+    }
+    .recoCard:hover { background: var(--fill-hover); border-color: var(--stroke-control); }
+    .recoCard:active { background: var(--fill-press); }
+
+    /* ── 对话态：消息列表 ── */
+    .msgs {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 8px 16px 18px;
+    }
+    .msg { display: flex; }
+    .msg.u { justify-content: flex-end; }
+    .msg.a, .msg.err { justify-content: flex-start; }
+
+    .bubble {
+      max-width: 86%;
+      padding: 10px 12px;
+      border-radius: var(--radius-inner);
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    .msg.u .bubble {
+      background: var(--bubble-user);
+      color: var(--on-accent);
+      border-bottom-right-radius: 4px;
+    }
+    .msg.a .bubble {
+      background: var(--bubble-ai);
+      border-bottom-left-radius: 4px;
+    }
+    .msg.err .bubble {
+      background: var(--bubble-err-bg);
+      color: var(--bubble-err-fg);
+      border: 0.5px solid var(--bubble-err-stroke);
+      border-bottom-left-radius: 4px;
+    }
+    .bubble img {
+      display: block;
+      max-width: 100%;
+      max-height: 220px;
+      margin-bottom: 8px;
+      border-radius: 8px;
+    }
+    .bubble img:only-child { margin-bottom: 0; }
+
+    /* ── 联网搜索结果卡片 ── */
+    .bubble.search {
+      background: var(--accent-soft);
+      border: 0.5px solid var(--accent);
+      border-bottom-left-radius: 4px;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    [data-theme="dark"] .bubble.search { border-color: var(--accent); }
+
+    /* ── AI 工具过程卡片 ──
+       工具调用不是一句话提示，而是过程：搜索中 / 写文件调用中 + 内容行 + 写入进度。
+       刻意做成「沉底块」而非气泡：左侧色条标状态，弱化背景与回答气泡区分开。 */
+    .toolRun {
+      max-width: 86%;
+      padding: 8px 10px 9px;
+      border: 0.5px solid var(--stroke-control);
+      border-left: 2px solid var(--fg-secondary);
+      border-radius: var(--radius-inner);
+      background: var(--fill-sunken);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .toolRun.ok { border-left-color: var(--accent); }
+    .toolRun.fail { border-left-color: var(--bubble-err-fg); }
+
+    .toolHead { display: flex; align-items: center; gap: 6px; color: var(--fg); }
+    .toolIcon { display: inline-flex; width: 15px; height: 15px; }
+    .toolIcon svg { width: 15px; height: 15px; }
+    .toolLabel { font-weight: 600; }
+    .toolBadge {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--fg-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .toolRun.busy .toolBadge { animation: toolPulse 1.2s var(--ease) infinite; }
+    .toolRun.ok .toolBadge { color: var(--accent); }
+    .toolRun.fail .toolBadge { color: var(--bubble-err-fg); }
+    @keyframes toolPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+    .toolBody {
+      margin: 6px 0 2px;
+      padding: 6px 8px;
+      max-height: 132px;
+      overflow: hidden;
+      border-radius: 8px;
+      background: var(--surface);
+      box-shadow: inset 0 0 0 0.5px var(--stroke);
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 12px;
+      color: var(--fg-secondary);
+    }
+    .toolLine { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+    .toolMore { margin-top: 2px; opacity: 0.72; }
+
+    .toolFoot { margin-top: 6px; font-size: 12px; color: var(--fg-secondary); }
+    .toolRun.fail .toolFoot { color: var(--bubble-err-fg); }
+
+    /* ── GitHub 风格 Markdown（GFM）渲染样式，跟随 Fluent 主题 ── */
+    .markdown-body {
+      white-space: normal;          /* 关键：交给渲染后的 HTML 控换行，避免 pre-wrap 造成双倍空行 */
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      line-height: 1.65;
+      color: var(--fg);
+    }
+    .markdown-body > :first-child { margin-top: 0; }
+    .markdown-body > :last-child { margin-bottom: 0; }
+    .markdown-body p { margin: 0 0 8px; }
+    .markdown-body h1, .markdown-body h2, .markdown-body h3,
+    .markdown-body h4, .markdown-body h5, .markdown-body h6 {
+      margin: 14px 0 8px; font-weight: 600; line-height: 1.3;
+    }
+    .markdown-body h1 { font-size: 1.35em; }
+    .markdown-body h2 { font-size: 1.2em; }
+    .markdown-body h3 { font-size: 1.08em; }
+    .markdown-body ul, .markdown-body ol { margin: 0 0 8px; padding-left: 1.4em; }
+    .markdown-body li { margin: 2px 0; }
+    .markdown-body li.task-list-item { list-style: none; margin-left: -1.35em; }
+    .markdown-body li.task-list-item input { margin-right: 6px; vertical-align: middle; }
+    .markdown-body a { color: var(--accent); text-decoration: none; }
+    .markdown-body a:hover { text-decoration: underline; }
+    .markdown-body code {
+      font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--fill-sunken);
+      padding: 1.5px 5px; border-radius: 5px;
+    }
+    .markdown-body pre {
+      background: var(--fill-sunken);
+      padding: 12px 14px; border-radius: 10px;
+      overflow-x: auto; margin: 0 0 10px;
+    }
+    .markdown-body pre code { background: none; padding: 0; font-size: 0.85em; }
+    .markdown-body blockquote {
+      margin: 0 0 10px; padding: 2px 12px;
+      border-left: 3px solid var(--stroke-control);
+      color: var(--fg-secondary);
+    }
+    .markdown-body table {
+      border-collapse: collapse; margin: 0 0 10px; width: 100%;
+      font-size: 0.92em; display: block; overflow-x: auto;
+    }
+    .markdown-body th, .markdown-body td {
+      border: 1px solid var(--stroke-control);
+      padding: 6px 10px; text-align: left;
+    }
+    .markdown-body th { background: var(--fill-sunken); font-weight: 600; }
+    .markdown-body hr { border: none; border-top: 1px solid var(--stroke-control); margin: 12px 0; }
+    .markdown-body img { max-width: 100%; border-radius: 8px; }
+    .markdown-body del { color: var(--fg-secondary); }
+    .sQuery { font-weight: 600; margin-bottom: 6px; color: var(--fg); }
+    .sAbs { color: var(--fg); white-space: pre-wrap; word-break: break-word; }
+    .sList { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+    .sItem {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 12.5px;
+      line-height: 1.45;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: rgba(0,0,0,.03);
+      transition: background var(--fast) var(--ease);
+    }
+    .sItem:hover { background: rgba(0,0,0,.06); text-decoration: underline; }
+    [data-theme="dark"] .sItem { background: rgba(255,255,255,.06); }
+    [data-theme="dark"] .sItem:hover { background: rgba(255,255,255,.1); }
+    .sAsk {
+      margin-top: 10px;
+      width: 100%;
+      padding: 8px 12px;
+      border: none; border-radius: var(--radius-pill);
+      background: var(--accent); color: var(--on-accent);
+      font: inherit; font-size: 13px; font-weight: 600;
+      cursor: pointer;
+      transition: background var(--fast) var(--ease), opacity var(--fast) var(--ease);
+    }
+    .sAsk:hover { background: var(--accent-hover); }
+    .sAsk:active { background: var(--accent-press); }
+    .sAsk:disabled { opacity: .5; cursor: default; }
+
+    /* ── 底部输入区 ── */
+    .composer { flex: 0 0 auto; padding: 8px 12px 12px; }
+
+    /* 待发送截图区：**可多张**，单行横排 + 横向滚动，每张右上角各带一个删除按钮。
+       🔴 必须单行滚动、**不能换行**（曾写成 flex-wrap:wrap）：9 张图会堆成好几行，
+       把输入框和上方消息区一路顶上去 —— 就是「界面全被挤没」。
+       padding 四边都要留：上 8px 给删除按钮（top:-7px）让位、右 8px 给最后一张的按钮，
+       否则会被 overflow 裁掉一半。 */
+    .shotPreview {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 6px;
+      margin-bottom: 8px;
+      max-width: 100%;
+      overflow-x: auto;
+      overflow-y: hidden;
+      padding: 8px 8px 2px;
+    }
+    /* 横向细滚动条：与下拉菜单/设置页同款，且 auto 时只有真溢出才出现 */
+    .shotPreview::-webkit-scrollbar { height: 6px; }
+    .shotPreview::-webkit-scrollbar-track { background: transparent; }
+    .shotPreview::-webkit-scrollbar-thumb { background: var(--stroke-control); border-radius: 3px; }
+    .shotPreview::-webkit-scrollbar-thumb:hover { background: var(--fg-secondary); }
+    /* 【必须】`hidden` 属性来自 UA 样式表（[hidden]{display:none}），
+       而作者样式表里的 display 声明**天然优先于 UA 样式表**——
+       所以上面那句 display:flex 会把 hidden 直接盖掉，
+       结果没截图时也会露出一个空占位。这里显式补回来。 */
+    .shotPreview[hidden] { display: none; }
+    /* 每张缩略图外面包一层：删除按钮按它定位（不能再按容器定位，否则多张时全叠在一起）。
+       flex: 0 0 auto 是关键 —— 否则在 flex 容器里缩略图会被压缩变形、也影响横向溢出宽度。 */
+    .shotItem { position: relative; flex: 0 0 auto; }
+    /* 🔴 缩略图必须**两个方向都限制**。
+       原先只设了 height：极端宽高比的截图（比如拉一个 3000×8 的框）会按比例算出
+       巨大宽度，把容器撑到屏幕外，右上角那个绝对定位的删除按钮跟着被推到视野之外 ——
+       表现就是用户报的「这张图删不掉」。
+       max-width + max-height 保持原比例（还能看清截的是哪块），同时让容器尺寸有界：
+       这样每张图的宽高都 ≤ 160×60，删除按钮必然落在可见范围内。 */
+    .shotItem img {
+      max-width: 160px;
+      max-height: 60px;
+      width: auto;
+      height: auto;
+      display: block;
+      border-radius: 8px;
+      border: 0.5px solid var(--stroke);
+    }
+    .shotItem button {
+      position: absolute;
+      top: -7px; right: -7px;
+      width: 20px; height: 20px;
+      display: flex; align-items: center; justify-content: center;
+      border: none; border-radius: 50%;
+      background: var(--fg); color: var(--surface);
+      font-size: 13px; line-height: 1;
+      cursor: pointer;
+    }
+
+    .inputBox {
+      position: relative;
+      padding: 10px 12px 8px;
+      border: 1px solid var(--stroke-control);
+      border-radius: var(--radius-inner);
+      background: var(--bg);
+    }
+    /* 打勾后的处理态：原来 ✓/✕ 的位置换成转圈（识别定稿 + 纠错进行中） */
+    .recSpin { display: none; align-items: center; justify-content: center; min-width: 30px; }
+    .recSpin svg { width: 16px; height: 16px; color: var(--accent); animation: polishSpin 1.1s linear infinite; }
+    .recPill.processing .recBtn { display: none; }
+    .recPill.processing .recSpin { display: flex; }
+    @keyframes polishSpin { to { transform: rotate(360deg); } }
+    #input {
+      display: block;
+      width: 100%;
+      min-height: 24px;
+      max-height: 130px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--fg);
+      font: inherit;
+      line-height: 1.5;
+      resize: none;
+      outline: none;
+    }
+    #input::placeholder { color: var(--fg-secondary); }
+
+    .toolRow {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 10px;
+    }
+    .toolBtn {
+      height: 30px;
+      padding: 0 10px;
+      display: flex; align-items: center; gap: 5px;
+      border: none;
+      border-radius: var(--radius-pill);
+      background: transparent;
+      color: var(--fg-secondary);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+    }
+    .toolBtn:hover { background: var(--fill-hover); color: var(--fg); }
+    .toolBtn:active { background: var(--fill-press); }
+    .toolBtn svg { width: 16px; height: 16px; }
+    #btnShot { padding: 0 12px; }
+    #btnShot svg { width: 18px; height: 18px; }
+    /* 联网 = TorF 开关（默认关），不是发送按钮。
+       用 inset 描边当边框（不占布局尺寸，与其他 toolBtn 等高）；
+       开启态 = 主题色描边 + 主题色文字图标 + 浅主题色底，样式对齐豆包「深度思考」胶囊开关。 */
+    #btnSearch { box-shadow: inset 0 0 0 1px var(--stroke-control); }
+    #btnSearch.on {
+      color: var(--accent);
+      background: var(--accent-soft);
+      box-shadow: inset 0 0 0 1px var(--accent);
+    }
+    #btnSearch.on:hover { color: var(--accent-hover); box-shadow: inset 0 0 0 1px var(--accent-hover); }
+
+    /* 语音输入按钮：贴在发送键左侧（margin-left:auto 把「麦克风+发送」整体推到右侧） */
+    #btnMic { margin-left: auto; }
+    #btnMic svg { width: 18px; height: 18px; }
+    #btnMic.prep { color: var(--accent); }
+
+    /* 录音态：toolRow 切换成「麦克风 + 计时 + ✕取消 + ✓确认」胶囊（参考豆包样式） */
+    .toolRow.recording > :not(#recPill) { display: none; }
+    .recPill {
+      display: none;
+      flex: 1 1 auto;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 6px 0 14px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-soft);
+      box-shadow: inset 0 0 0 1px var(--accent);
+      color: var(--accent);
+    }
+    .toolRow.recording .recPill { display: flex; }
+    .recPill > svg { width: 16px; height: 16px; flex: 0 0 auto; }
+    #recTime {
+      font-variant-numeric: tabular-nums;
+      font-size: 13px;
+      font-weight: 600;
+      min-width: 42px;
+      text-align: center;
+    }
+    .recBtn {
+      width: 28px; height: 28px;
+      flex: 0 0 auto;
+      display: flex; align-items: center; justify-content: center;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      transition: background var(--fast) var(--ease);
+    }
+    .recBtn:hover { background: var(--fill-hover); }
+    .recBtn svg { width: 15px; height: 15px; }
+    .recBtn.confirm { background: var(--accent); color: var(--on-accent); }
+    .recBtn.confirm:hover { background: var(--accent-hover); }
+    .recBtn:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
+
+    .sendBtn {
+      height: 34px;
+      padding: 0 18px;
+      display: flex; align-items: center; gap: 6px;
+      border: none;
+      border-radius: var(--radius-pill);
+      background: var(--accent);
+      color: var(--on-accent);
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background var(--fast) var(--ease), opacity var(--fast) var(--ease);
+    }
+    .sendBtn svg { width: 16px; height: 16px; }
+    .sendBtn:hover { background: var(--accent-hover); }
+    .sendBtn:active { background: var(--accent-press); }
+    .sendBtn:disabled { opacity: 0.5; cursor: default; }
+    .sendBtn:focus-visible,
+    .toolBtn:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
+    /* 模型按钮：WebView2 默认 focus outline 是黑色粗框（触摸点击必触发），
+       显式覆盖为统一 accent 焦点环；:focus 与 :focus-visible 都盖住 */
+    .ddBtn:focus,
+    .ddBtn:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
+
+    /* ── 思考开关 + 模型选择（面板内快捷设置，状态存 localStorage）── */
+    .aiOptions {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px 0;
+    }
+    .thinkToggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-secondary); cursor: pointer; user-select: none; }
+    .switch { position: relative; width: 36px; height: 20px; flex: 0 0 auto; }
+    .switch input { display: none; }
+    .switch .slider {
+      position: absolute; inset: 0;
+      background: var(--stroke-control);
+      border-radius: 999px;
+      transition: background var(--fast) var(--ease);
+    }
+    .switch .slider::before {
+      content: ""; position: absolute;
+      width: 16px; height: 16px; left: 2px; top: 2px;
+      background: #fff; border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0,0,0,.3);
+      transition: transform var(--fast) var(--ease);
+    }
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider::before { transform: translateX(16px); }
+    .modelSel { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fg-secondary); }
+
+    /* ── 自定义下拉框（弃用原生 <select>，统一 Fluent 风格）── */
+    .dd { position: relative; }
+    .ddBtn {
+      display: flex; align-items: center; gap: 6px;
+      font: inherit; font-size: 13px;
+      padding: 4px 8px; border-radius: 8px;
+      border: 0.5px solid var(--stroke-control);
+      background: var(--bg); color: var(--fg);
+      cursor: pointer; max-width: 190px;
+      transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+    }
+    .ddBtn:hover { border-color: var(--stroke-control); background: var(--fill-hover); }
+    .ddBtn:active { background: var(--fill-press); }
+    #modelBtnText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ddBtn svg { width: 14px; height: 14px; flex: 0 0 auto; color: var(--fg-secondary); transition: transform var(--fast) var(--ease); }
+    .dd.open .ddBtn svg { transform: rotate(180deg); }
+    .ddMenu {
+      position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+      min-width: 220px; max-height: 280px; overflow-y: auto;
+      background: var(--surface);
+      border: 0.5px solid var(--stroke);
+      border-radius: 10px;
+      box-shadow: 0 6px 20px rgba(0,0,0,.20);
+      padding: 4px;
+      display: flex; flex-direction: column;
+    }
+    .ddMenu[hidden] { display: none; }
+    /* 限高滚动时滚动条必须可见（WebView2 默认覆盖式滚动条触摸下几乎隐形） */
+    .ddMenu::-webkit-scrollbar { width: 6px; }
+    .ddMenu::-webkit-scrollbar-track { background: transparent; }
+    .ddMenu::-webkit-scrollbar-thumb { background: var(--stroke-control); border-radius: 3px; }
+    .ddMenu::-webkit-scrollbar-thumb:hover { background: var(--fg-secondary); }
+    /* 菜单默认向下展开；打开时由 JS 按面板剩余空间动态限高（见 openModelMenu），
+       超出就滚动，绝不溢出被面板 overflow:hidden 裁掉（超框 bug 根因用滚动条解决） */
+
+    /* ── 折叠分组：按厂商折叠，点击厂商名展开/收起其模型 ── */
+    .ddSection { display: flex; flex-direction: column; }
+    .ddSection + .ddSection { border-top: 0.5px solid var(--stroke); }
+    .ddGroup {
+      display: flex; align-items: center; gap: 6px;
+      padding: 7px 10px;
+      background: transparent; border: none; cursor: pointer;
+      width: 100%; text-align: left;
+      transition: background var(--fast) var(--ease);
+    }
+    .ddGroup:hover { background: var(--fill-hover); }
+    .ddGroupLabel {
+      flex: 1 1 auto; min-width: 0;
+      font-size: 11px; font-weight: 600; letter-spacing: .02em;
+      color: var(--fg-secondary); text-transform: uppercase;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ddGroupChevron {
+      width: 14px; height: 14px; flex: 0 0 auto; color: var(--fg-secondary);
+      transition: transform var(--fast) var(--ease);
+    }
+    .ddSection.collapsed .ddGroupChevron { transform: rotate(-90deg); }
+    .ddGroupItems { display: flex; flex-direction: column; }
+    .ddSection.collapsed .ddGroupItems { display: none; }
+    .ddItem {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 10px; border-radius: 8px;
+      font: inherit; font-size: 13px; color: var(--fg);
+      cursor: pointer; border: none; background: transparent; text-align: left; width: 100%;
+    }
+    .ddItem:hover { background: var(--fill-hover); }
+    .ddItem .ddCheck { width: 16px; height: 16px; flex: 0 0 auto; visibility: hidden; color: var(--accent); }
+    .ddItem.sel .ddCheck { visibility: visible; }
+    .ddItem .ddName { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ddNoKey { font-size: 11px; color: var(--fg-secondary); opacity: .8; }
+
+    /* ── 时光机：行内重命名输入框（替代原生 prompt）── */
+    .histEdit {
+      flex: 1 1 auto; min-width: 0;
+      font: inherit; font-size: 14px; font-weight: 600;
+      padding: 4px 6px; border-radius: 8px;
+      border: 1px solid var(--accent);
+      background: var(--bg); color: var(--fg);
+      outline: none;
+    }
+    .histItem.editing .histMain { flex: 1 1 auto; min-width: 0; }
+    .histMore.confirm { color: var(--accent); }
+
+    /* ── 轻量 toast（替代原生 alert 报错）──
+       Fluent InfoBar 风格：图标 + 文字（A萌菌 指定：不要光秃秃一个气泡） */
+    .toast {
+      position: absolute; left: 50%; bottom: 14px;
+      transform: translateX(-50%) translateY(8px);
+      max-width: 86%; z-index: 40;
+      display: flex; align-items: center; gap: 8px;
+      padding: 9px 14px; border-radius: 10px;
+      background: var(--surface); color: var(--fg);
+      border: 0.5px solid var(--stroke-strong);
+      box-shadow: 0 6px 18px rgba(0,0,0,.22);
+      font-size: 12.5px; font-weight: 600; line-height: 1.4;
+      opacity: 0; pointer-events: none;
+      transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toastIcon { flex: 0 0 auto; display: inline-flex; color: var(--accent); }
+    .toastIcon svg { width: 15px; height: 15px; }
+    .toast.err { border-color: var(--danger, #C42B1C); }
+    .toast.err .toastIcon { color: var(--danger, #C42B1C); }
+    [data-theme="dark"] .toast.err { border-color: #FF8A8A; }
+    [data-theme="dark"] .toast.err .toastIcon { color: #FF8A8A; }
+
+    /* ── 时光机遮罩层（完全盖住对话界面）── */
+    .historyOverlay {
+      position: absolute; inset: 0;
+      background: var(--surface);
+      display: flex; flex-direction: column;
+      z-index: 20;
+    }
+    /* 与 .shotPreview[hidden] 同理：作者样式的 display:flex 会盖掉浏览器内置的
+       [hidden]{display:none}，必须显式补回来，否则遮罩层永远显示、盖住对话界面、关不掉。 */
+    .historyOverlay[hidden] { display: none; }
+    .histTop {
+      flex: 0 0 auto; height: 44px;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 8px 0 14px;
+      border-bottom: 0.5px solid var(--stroke);
+    }
+    .histTitle { font-weight: 600; font-size: 15px; }
+    .histTopRight { display: flex; align-items: center; gap: 6px; }
+    .histList {
+      flex: 1 1 auto; overflow-y: auto;
+      padding: 8px; display: flex; flex-direction: column; gap: 8px;
+      min-height: 0;
+    }
+    .histEmpty { padding: 24px 12px; text-align: center; color: var(--fg-secondary); font-size: 13px; }
+    .histItem {
+      position: relative;
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px;
+      border: 0.5px solid var(--stroke);
+      border-radius: var(--radius-inner);
+      background: var(--surface);
+      cursor: pointer;
+    }
+    .histItem:hover { background: var(--fill-hover); }
+    .histMain { flex: 1 1 auto; min-width: 0; }
+    .histItemTitle { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .histItemPreview { font-size: 12px; color: var(--fg-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .histMore {
+      flex: 0 0 auto; width: 28px; height: 28px;
+      border: none; border-radius: 8px;
+      background: transparent; color: var(--fg-secondary);
+      font-size: 18px; line-height: 1; cursor: pointer;
+    }
+    .histMore:hover { background: var(--fill-hover); color: var(--fg); }
+    .histMenu {
+      position: absolute; right: 8px; top: 40px; z-index: 5;
+      background: var(--surface);
+      border: 0.5px solid var(--stroke);
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.18);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .histMenu[hidden] { display: none; }
+    .histMenu button {
+      border: none; background: transparent;
+      padding: 10px 16px; text-align: left;
+      font: inherit; font-size: 13px; color: var(--fg); cursor: pointer;
+    }
+    .histMenu button:hover { background: var(--fill-hover); }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <!-- 🔴 2026-10-25：**自绘关闭按钮已删**。
+         原因：拆成独立程序后用了系统标题栏，窗口右上角本来就有系统 X，
+         自绘那个 X 就成了「两个关闭按钮」——纯倒退。
+         现在**唯一**的关闭方式就是系统标题栏的 X（= 退出进程，普通窗口语义）。
+         下方保留的只是「历史会话」功能按钮，不是标题栏的一部分。 -->
+    <header class="topbar" id="topbar">
+      <button class="topBtn" id="btnHistory" title="历史会话（时光机）" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5h5" /><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" /><path d="M12 7v5l3 2" /></svg>
+      </button>
+    </header>
+
+    <div class="body" id="body">
+      <!-- 空态 -->
+      <section class="hero" id="hero">
+        <h1 class="heroTitle">有什么我能帮你的吗？</h1>
+
+        <div class="recoLabel">为你推荐</div>
+        <div class="recoList" id="recoList"></div>
+      </section>
+
+      <!-- 对话态 -->
+      <section class="msgs" id="msgs" hidden></section>
+    </div>
+
+    <footer class="composer">
+      <div class="aiOptions">
+        <label class="thinkToggle">
+          <span class="switch"><input type="checkbox" id="chkThink" /><span class="slider"></span></span>
+          <span>深度思考</span>
+        </label>
+        <label class="modelSel">
+          <span>模型</span>
+          <div class="dd" id="modelDd">
+            <button type="button" class="ddBtn" id="modelBtn">
+              <span id="modelBtnText">加载中…</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+            <div class="ddMenu" id="modelMenu" hidden></div>
+          </div>
+        </label>
+      </div>
+      <!-- 待发送截图区：内容由 renderShot() 动态生成。
+           支持多张、横排换行，每张右上角各有一个删除按钮。 -->
+      <div class="shotPreview" id="shotPreview" hidden></div>
+
+      <div class="inputBox">
+        <textarea id="input" rows="1" placeholder="发消息…"></textarea>
+        <div class="toolRow">
+          <button class="toolBtn" id="btnSearch" title="联网搜索：已关闭（点击开启）" aria-pressed="false" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18" /></svg>
+            联网
+          </button>
+          <button class="toolBtn" id="btnShot" title="框选屏幕区域截图，然后提问" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>
+            截图
+          </button>
+          <button class="toolBtn" id="btnMic" title="语音输入（离线识别）" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><path d="M12 19v3" /></svg>
+          </button>
+          <button class="sendBtn" id="btnSend" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
+            发送
+          </button>
+          <!-- 录音态胶囊：麦克风 + 计时 + 取消 + 确认（录音时独占 toolRow） -->
+          <div class="recPill" id="recPill" role="status" aria-label="正在录音">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><path d="M12 19v3" /></svg>
+            <span id="recTime">00:00</span>
+            <button class="recBtn" id="recCancel" title="取消并丢弃" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+            </button>
+            <button class="recBtn confirm" id="recConfirm" title="完成，保留文本" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+            </button>
+            <!-- 处理态转圈：打勾后替换 ✓/✕（识别定稿 + 纠错进行中） -->
+            <span class="recSpin" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4" /><path d="M12 18v4" /><path d="m4.93 4.93 2.83 2.83" /><path d="m16.24 16.24 2.83 2.83" /><path d="M2 12h4" /><path d="M18 12h4" /><path d="m4.93 19.07 2.83-2.83" /><path d="m16.24 7.76 2.83-2.83" /></svg>
+            </span>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <!-- 时光机：遮罩层，完全盖住对话界面 -->
+    <div class="historyOverlay" id="historyOverlay" hidden>
+      <header class="histTop">
+        <span class="histTitle">历史会话</span>
+        <div class="histTopRight">
+          <button class="toolBtn" id="btnNewChat" type="button">新建</button>
+          <button class="topBtn" id="btnHistClose" title="关闭" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+          </button>
+        </div>
+      </header>
+      <div class="histList" id="histList"></div>
+    </div>
+
+    <!-- 轻量 toast（替代原生 alert） -->
+    <div class="toast" id="toast" hidden></div>
+  </div>
+
+  <script type="module" src="/src/ai.js"></script>
+</body>
+</html>

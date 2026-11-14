@@ -1,0 +1,870 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AmengBoard Dock</title>
+  <style>
+    /* ============================================================
+       设计令牌（Design Tokens）
+       颜色、圆角、尺寸、时长**只在这里定义一次**，下面所有控件一律引用变量，
+       不再出现任何硬编码值。于是：
+         换主题色 → 改 --accent（可选连带 --accent-hover / --accent-press）
+         换风格   → 改 --radius-* / --ctl-size / --fast / --press-scale
+         换深浅   → 加 data-theme="dark"（覆盖块在文件末尾，挂在任意容器上都生效）
+       ============================================================ */
+    :root {
+      /* ── 主题色：整套控件的唯一色彩来源 ───────────── */
+      --accent: #1D9E75;
+      --accent-hover: #17886A;   /* 悬停：压深一档，保证反白文字仍有对比度 */
+      --accent-press: #137458;   /* 按下：再压深一档 */
+      --accent-soft: #E1F5EE;    /* 淡染底：用于「选中但不必抢眼」的控件 */
+      /* 主界面缩放因子：所有尺寸 token 都乘它，滑块只改这一处，
+         fitToContent 量的是缩放后的 offsetWidth，窗口贴合自动跟上。 */
+      --ui-scale: 1;
+      --on-accent: #FFFFFF;      /* 主题色之上的文字 / 图标色 */
+
+      /* ── 中性色 ──────────────────────────────────── */
+      --fg: #1A1A1A;
+      --fg-secondary: #5F5E5A;
+      --fg-disabled: rgba(0, 0, 0, 0.34);
+      --fg-accent: var(--accent);   /* 文字按钮的强调色 */
+
+      /* 工具栏刻意做得更透：它是覆盖在课件之上的一层，能透出底下的内容才不会挡视线。
+         弹窗里要读信息，所以留得实一些。 */
+      /* 工具栏整体走亚克力：半透明底 + 强模糊。
+         透明度压到 0.55 —— 够透能透出底下课件，又不至于让白字按钮糊在花背景上。 */
+      --surface: rgba(250, 250, 249, 0.74);
+      --surface-strong: rgba(255, 255, 255, 0.90);
+      --stroke: rgba(0, 0, 0, 0.07);
+      --stroke-control: rgba(0, 0, 0, 0.10);
+      --stroke-strong: rgba(0, 0, 0, 0.14);
+      --highlight: rgba(255, 255, 255, 0.65);  /* 顶部内高光：Fluent 的厚度感 */
+
+      /* ── 控件状态画笔（简化自 WinUI 的 ControlFill*）
+            控件只准用这一组，不许直接引用中性色 ───────── */
+      --fill-rest: transparent;
+      --fill-hover: rgba(0, 0, 0, 0.045);
+      --fill-press: rgba(0, 0, 0, 0.085);
+      --fill-disabled: rgba(0, 0, 0, 0.03);
+      /* 玻璃面上的悬停层：叠加在 --surface 上，不破坏半透明 */
+      --fill-glass-hover: rgba(0, 0, 0, 0.035);
+      --fill-glass-press: rgba(0, 0, 0, 0.07);
+      --fill-sunken: #F1EFE8;    /* 凹槽轨道 */
+      --fill-raised: #FFFFFF;    /* 凸起件 */
+
+      /* 选中态：默认主题色实填 + 文字反白 */
+      --fill-selected: var(--accent);
+      --fill-selected-hover: var(--accent-hover);
+      --fill-selected-press: var(--accent-press);
+      --fg-selected: var(--on-accent);
+      --stroke-selected: var(--accent);
+      --ring-selected: 1.5px;    /* 选中描边宽度 */
+      --ring-selected-strong: 2px;
+      --ring-badge: 1.5px;       /* 小球徽标的描边宽度 */
+
+      /* ── 形状 ────────────────────────────────────── */
+      --radius-control: 4px;     /* 普通控件 */
+      --radius-tile: 6px;        /* 网格瓦片 / 列表项 */
+      --radius-card: 8px;        /* 卡片 / 弹窗 */
+      --radius-pill: 999px;      /* 胶囊 */
+
+      /* ── 尺寸（4px 网格）
+            主控件 44px：触摸目标的常用下限，比 WinUI 的鼠标标准 40px 略高一点，
+            照顾红外屏的手指操作；再小就点不准了。 ── */
+      --ctl-size: calc(44px * var(--ui-scale));
+      --ctl-tile-pad: 10px 4px;
+      --ctl-size-dot: calc(32px * var(--ui-scale));    /* 笔锋圆点按钮 */
+      --swatch-h: calc(24px * var(--ui-scale));        /* 色板格子高度 */
+      /* 悬浮球：直径刻意大于横条高度，--orb-overlap 把左半压到横条右端之上 */
+      --orb-size: calc(60px * var(--ui-scale));
+      --orb-overlap: calc(-15px * var(--ui-scale));
+      /* 悬浮球半径：单一玻璃层（#dock::before）的 mask 要用它定位圆形的中心 */
+      --orb-half: calc(30px * var(--ui-scale));
+      --orb-scale-hover: 1.03;
+      --orb-scale-press: 0.97;
+      /* 横条右侧留白：给悬浮球让出覆盖区，否则最右的「更多」会被球压住点不到。
+         它跟着 --orb-size 走，球缩小就让位一起收窄，不用每次手算。 */
+      --bar-pad-right: calc(18px * var(--ui-scale));
+      --bar-icon: calc(17px * var(--ui-scale));        /* 工具按钮里的图标 */
+      --orb-icon: calc(22px * var(--ui-scale));        /* 悬浮球里的图标 */
+      --sep-h: calc(26px * var(--ui-scale));           /* 分隔线高度 */
+
+      /* ── 动效（WinUI 标准时长 + 减速曲线） ─────────── */
+      --fast: 0.167s;
+      --normal: 0.2s;
+      --ease: cubic-bezier(0, 0, 0, 1);
+      --press-scale: 0.96;       /* 按下时的收缩量，设成 1 即关闭 */
+
+      /* ── 焦点环 ──────────────────────────────────── */
+      --focus-color: var(--accent);
+      --focus-width: 2px;
+
+      /* 旧名 → 新令牌，保持向后兼容 */
+      --text: var(--fg);
+      --muted: var(--fg-secondary);
+    }
+
+    /* ── 控件基类：所有可点击控件共享的重置与状态反馈 ──────────
+       这里只写「行为」不写颜色，颜色一律取自上面的状态画笔，
+       所以换主题时基类一行都不用动。 */
+    .tool,
+    #orb,
+    .moreGrid button,
+    .draftBack,
+    .dMore,
+    .dMenu button,
+    .widths button {
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;  /* 红外屏上不要灰色闪块 */
+      font: inherit;
+      color: var(--fg);
+      background: var(--fill-rest);
+      border: none;
+      cursor: pointer;
+      transition:
+        background var(--fast) var(--ease),
+        color var(--fast) var(--ease),
+        border-color var(--fast) var(--ease),
+        box-shadow var(--fast) var(--ease),
+        transform var(--fast) var(--ease);
+    }
+
+    /* 键盘焦点环用内描边：窗口是贴着内容收紧的，外描边会被裁掉 */
+    .tool:focus-visible,
+    #orb:focus-visible,
+    .moreGrid button:focus-visible,
+    .draftBack:focus-visible,
+    .dMore:focus-visible,
+    .dMenu button:focus-visible,
+    .widths button:focus-visible {
+      outline: var(--focus-width) solid var(--focus-color);
+      outline-offset: -2px;
+    }
+
+    /* .draftItem 现在是 div（内含按钮），故不在上面两组里：
+       它没有 :disabled 态，"可禁用"的样式与语义都不该挂在一个纯展示行上。 */
+    .tool:disabled,
+    #orb:disabled,
+    .moreGrid button:disabled,
+    .draftBack:disabled,
+    .widths button:disabled {
+      background: var(--fill-disabled);
+      color: var(--fg-disabled);
+      cursor: default;
+      pointer-events: none;
+    }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      color: var(--fg);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      /* 🔴 断触修复（2026-09-24）：ink.html 早先为此加过，dock 漏了 ——
+         红外屏是多点触摸设备，浏览器会把「多指拖动」当成滚动手势，
+         一旦识别为滚动就抛 pointercancel，正在拖的滑块就此断掉。
+         touch-action: none 让本窗口内的触摸完全不产生浏览器的默认手势。 */
+      touch-action: none;
+      overscroll-behavior: none;
+    }
+
+    /* 弹窗与工具栏纵向堆叠在同一个容器里。
+       好处：容器尺寸天然包含弹窗，窗口贴合时一次量准，
+       不需要为「弹窗是否展开」维护两套尺寸常量。 */
+    #stack {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      /* 🔴 `width: max-content`（2026-10-17 修「改了缩放窗口尺寸跟不上内容」）。
+         绝对定位 + `width:auto` 走的是 shrink-to-fit = min(max(最小首选宽, 可用宽), 首选宽)，
+         而「可用宽」= 窗口宽 − 14px ⇒ **窗口一旦比内容窄，量出来的宽度就被窗口夹住**，
+         fitToContent 于是永远长不大（而且一旦夹住就锁死，缩放也救不回来）。
+         `max-content` 让宽度**只由内容决定、与窗口无关** ⇒ 量到的永远是真实尺寸。
+         —— 这就是下面那条注释里"尺寸反馈环"的正解：不是把 #stack 拉宽（那才会成环），
+         而是把宽度和窗口解耦。 */
+      width: max-content;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    #dock {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+    }
+
+    #bar {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      /* 右侧多留 22px：给圆让出覆盖区，否则最右边的「更多」会被圆压住点不到 */
+      padding: 4px var(--bar-pad-right) 4px 4px;
+      /* 玻璃面已统一交给 #dock::before（单一亚克力层），
+         这里只负责布局与状态反馈，不另铺半透明层，避免与悬浮球叠出双倍不透明度。 */
+      transform-origin: right center;
+      transition: opacity var(--normal) var(--ease), transform var(--normal) var(--ease);
+    }
+    #bar[hidden] { display: none; }
+    /* 收起 / 展开的过渡态：不透明、略缩、往右退。
+       收起时它是终点，展开时它是起点。 */
+    #bar.leaving {
+      opacity: 0;
+      transform: translateX(14px) scaleX(0.86);
+      pointer-events: none;
+    }
+
+    /* 主工具按钮：图标在上、文字在下。
+       四态齐全（Rest / Hover / Pressed / Selected），
+       选中态只是把画笔换成主题色那三支，其余结构不变。 */
+    .tool {
+      width: var(--ctl-size);
+      height: var(--ctl-size);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      /* 🔴 gap 必须跟着 --ui-scale 缩（2026-10-17 修「≤75% 时按钮里的字换行」）。
+         原来写死 4px：图标 + 文字 + 上下 gap 的总高在缩小时仍逼近甚至超过
+         var(--ctl-size)（= 44px×scale）⇒ column 方向的文本被迫折行，
+         「选择」变成上下两个字，整条工具栏跟着变形。 */
+      gap: calc(4px * var(--ui-scale));
+      /* 尺寸由 --ctl-size 决定，不许被内容（文字）撑变形 */
+      flex: none;
+      overflow: hidden;
+      border-radius: var(--radius-control);
+      background: var(--fill-rest);
+      color: var(--fg-secondary);
+    }
+    .tool svg { width: var(--bar-icon); height: var(--bar-icon); flex: none; }
+    /* 🔴 字号跟着缩放 + 锁行：原来 11px 是写死的，缩到 75% 时按钮变窄而字号没变，
+       文字放不下就折行（用户实机截图：「选择」竖排）。 */
+    .tool span {
+      font-size: calc(11px * var(--ui-scale));
+      line-height: 1;
+      white-space: nowrap;
+      flex: none;
+    }
+    .tool:hover { background: var(--fill-hover); color: var(--fg); }
+    .tool:active { background: var(--fill-press); transform: scale(var(--press-scale)); }
+    .tool.on {
+      background: var(--fill-selected);
+      color: var(--fg-selected);
+      box-shadow: inset 0 1px 0 var(--highlight);
+    }
+    .tool.on:hover { background: var(--fill-selected-hover); }
+    .tool.on:active { background: var(--fill-selected-press); }
+    /* ⑪ 工具栏跟随笔色：只有「笔」工具的选中块跟随当前笔色（一眼看出墨色）。
+       「橡皮」选中块保持全局主题色（A萌菌 09-25：橡皮不跟笔色，跟全局主题色）。
+       其余工具（选择 / 撤销等）也保持主题色选中态。玻璃层保持中性。 */
+    .tool.on[data-tool="pen"] {
+      background: var(--tool-active);
+      color: var(--tool-active-fg);
+    }
+    .tool.on[data-tool="pen"]:hover { background: var(--tool-active-hover); }
+    .tool.on[data-tool="pen"]:active { background: var(--tool-active-press); }
+
+    .sep { width: 0.5px; height: var(--sep-h); background: var(--stroke-control); margin: 0 4px; }
+
+    /* 单一亚克力面：整条工具栏只有一层半透明玻璃，彻底消除「半透明圆叠半透明矩形」
+       的双倍不透明度重影。
+       形状**不用 mask**——mask 与 backdrop-filter 叠加时，部分 WebView2 会在圆形
+       左侧留下一条矩形接缝（正是之前看到的那道"矩形差分"）。
+       改用「右端圆角半径 = 悬浮球半径」的圆角矩形：右端自然成为半圆，
+       与悬浮球轮廓完全重合，二者天然融成一体，且不依赖 mask 合成能力。 */
+    #dock::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background: var(--surface);
+      border: 0.5px solid var(--stroke);
+      border-radius: var(--radius-card) var(--orb-half) var(--orb-half) var(--radius-card);
+      box-shadow: inset 0 1px 0 var(--highlight);
+      -webkit-backdrop-filter: blur(30px) saturate(180%);
+      backdrop-filter: blur(30px) saturate(180%);
+      /* 展开 <-> 收起时形状平滑过渡（收起会变成正圆） */
+      transition: border-radius var(--normal) var(--ease);
+      pointer-events: none;
+    }
+    /* 收起态：玻璃层同步收成**正圆**，与悬浮球轮廓完全重合。
+       不这么做的话，收起后玻璃仍是「圆角矩形」，会在圆的左/上/下露出直边，
+       看起来就是「半透明矩形上叠了个半透明圆」——也就是那道矩形差分。
+       （状态类由 applyLayout 切换，见 dock.js） */
+    #dock.is-collapsed::before {
+      border-radius: 50%;
+    }
+    /* 圆的直径刻意大于横条高度，并用负 margin 把左半压到横条右端之上——
+       两者在视觉上是一个整体，而不是「饼 + 棍」两个零件。
+       本体永远半透明：玻璃面在 #dock::before，这里只做布局与状态描边，不另铺实色底。 */
+    #orb {
+      position: relative;
+      z-index: 2;
+      width: var(--orb-size);
+      height: var(--orb-size);
+      margin-left: var(--orb-overlap);
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      color: var(--fg-secondary);
+      /* 笔模式下边缘跟随当前笔色（由 #orb 的 --orb-stroke 提供，dock.js 写入）；
+         其余模式回退全局主题色。穿透态(#orb.through)已有 2px 主题色描边，不冲突。 */
+      box-shadow: inset 0 0 0 1.5px var(--orb-stroke, var(--accent));
+      transition:
+        transform var(--fast) var(--ease),
+        color var(--fast) var(--ease),
+        box-shadow var(--fast) var(--ease);
+    }
+    #orb { transform: scale(var(--orb-scale, 1)); }
+    #orb:hover { transform: scale(calc(var(--orb-scale-hover) * var(--orb-scale, 1))); box-shadow: inset 0 0 0 1.5px var(--orb-stroke-strong, var(--stroke-strong)); }
+    #orb:active { transform: scale(calc(var(--orb-scale-press) * var(--orb-scale, 1))); box-shadow: inset 0 0 0 1.5px var(--orb-stroke, var(--accent)); }
+    #orb svg { width: var(--orb-icon); height: var(--orb-icon); }
+    #orb.ink-hidden::after {
+      content: "";
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--fill-selected);
+      border: var(--ring-badge) solid var(--surface-strong);
+    }
+    /* 穿透态：用主题色描边 + 图标变色表达「让路」，不再实填实色，保持永远半透明 */
+    /* 穿透态：不再实填主题色（球要永远保持半透明），改用「主题色描边 + 主题色图标」
+       表达"我现在在让路"。
+       注意图标用 var(--accent) 而不是 var(--fg-selected)：后者是"实填主题色时"的
+       反白前景（≈白），放在浅色玻璃上几乎看不见——那正是"图标没有对比度"的来源。 */
+    #orb.through { color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
+    #orb.through:hover { box-shadow: inset 0 0 0 2px var(--accent-hover); }
+    #orb.through:active { box-shadow: inset 0 0 0 2px var(--accent-press); }
+    /* 收起态（横条隐藏）时圆不再需要压住横条，去掉负 margin，
+       否则圆的左半会向左溢出容器、被窗口左边界裁掉一块。 */
+    #orb.solo { margin-left: 0; }
+    /* 收起后 1 秒「垃圾桶」窗口：球上的笔图标临时换成垃圾桶（红描边提示）。 */
+    #orb .orbTrash { display: none; }
+    #orb.through .orbTrash,
+    #orb.trash-mode .orbPen { display: none; }
+    #orb.trash-mode .orbTrash { display: block; }
+    #orb.trash-mode {
+      color: var(--bubble-err-fg);
+      box-shadow: inset 0 0 0 1.5px var(--bubble-err-fg);
+    }
+    /* 长按「撤销」进入「松手即清屏」态：按钮变红提示。 */
+    .tool.longPress {
+      background: var(--bubble-err-bg);
+      color: var(--bubble-err-fg);
+      box-shadow: inset 0 1px 0 var(--highlight);
+    }
+    .tool.longPress:hover { background: var(--bubble-err-bg); }
+
+    /* ── 自动置底模式（屏幕底部中央，类似希沃白板）──────────────
+       窗口本身的居中与贴底由 Rust 的 fit_dock("bottomcenter") 负责，
+       这里只处理「工具栏内部」的呈现：隐藏「更多」按钮及其弹窗
+       （底部模式不提供该入口）。窗口尺寸 = 内容尺寸，切勿在此给
+       #stack 设 left/right:14px，否则会和 fitToContent 形成尺寸反馈环。
+       （2026-10-17 已改用 `width: max-content` 把宽度与窗口解耦，见 #stack 规则。） */
+    #stack.bottom-mode #dock { justify-content: center; }
+    #stack.bottom-mode .tool[data-tool="more"] { display: none; }
+    #stack.bottom-mode #more { display: none; }
+    /* 底部模式：悬浮球不粘工具栏，直接隐藏（球的临时 50% 状态仍由 --orb-scale 记着） */
+    #stack.orb-hidden #orb { display: none; }
+
+    /* PPT 隐藏工具栏：把主工具栏（含悬浮球）藏起来（翻页按钮已移到批注层 ink 的屏幕两下角） */
+    #stack.ppt-hide-toolbar #dock { display: none; }
+
+    /* 弹窗是 #stack 里的普通子项，靠 gap 浮在工具栏上方。
+       隐藏时用 display:none 彻底不占位，窗口才能贴着内容收紧——
+       如果只是 opacity:0，那它仍占着高度，窗口会白大一圈。 */
+    .popover {
+      display: none;
+      padding: 12px;
+      background: var(--surface-strong);
+      border: 0.5px solid var(--stroke);
+      border-radius: var(--radius-card);
+      backdrop-filter: blur(30px) saturate(180%);
+    }
+    .popover.show {
+      display: block;
+      animation: popIn var(--fast) var(--ease);
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    #popColor { width: 322px; }
+    #popClear { width: 260px; }
+
+    /* 「更多」面板：3 列网格，图标在上文字在下 */
+    #more { width: 230px; }
+    .moreGrid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    /* 「更多」面板里的瓦片按钮：带描边的次级按钮，选中即主题色实填 */
+    .moreGrid button {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: var(--ctl-tile-pad);
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-tile);
+      background: var(--fill-rest);
+      color: var(--fg);
+    }
+    .moreGrid button:hover {
+      background: var(--fill-hover);
+      border-color: var(--stroke-strong);
+    }
+    .moreGrid button:active {
+      background: var(--fill-press);
+      transform: scale(var(--press-scale));
+    }
+    .moreGrid button.on {
+      background: var(--fill-selected);
+      border-color: var(--stroke-selected);
+      color: var(--fg-selected);
+      box-shadow: inset 0 1px 0 var(--highlight);
+    }
+    .moreGrid button.on:hover { background: var(--fill-selected-hover); }
+    .moreGrid button.on:active { background: var(--fill-selected-press); }
+    .moreGrid button svg { width: 20px; height: 20px; }
+    .moreGrid button span { font-size: calc(11px * var(--ui-scale)); line-height: 1; }
+
+    /* 「更多」面板顶部的开关横条（承载原「冻结」功能） */
+    .moreSwitchRow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      padding: 9px 12px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-tile);
+      background: var(--fill-rest);
+    }
+    .moreSwitchRow .swLabel { font-size: calc(13px * var(--ui-scale)); color: var(--fg); }
+    .switch {
+      position: relative;
+      flex: 0 0 auto;
+      width: calc(40px * var(--ui-scale));
+      height: calc(22px * var(--ui-scale));
+      padding: 0;
+      border: 1px solid var(--stroke-control);
+      border-radius: var(--radius-pill);
+      background: var(--fill-sunken);
+      cursor: pointer;
+      transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+    }
+    .switch i {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: calc(16px * var(--ui-scale));
+      height: calc(16px * var(--ui-scale));
+      border-radius: 50%;
+      background: var(--fill-raised);
+      transition: transform var(--fast) var(--ease), background var(--fast) var(--ease);
+    }
+    .switch.on { background: var(--accent); border-color: var(--accent); }
+    .switch.on i {
+      transform: translateX(calc(18px * var(--ui-scale)));
+      background: var(--on-accent);
+    }
+    .switch:focus-visible {
+      outline: var(--focus-width) solid var(--focus-color);
+      outline-offset: 1px;
+    }
+
+    .seg { display: flex; align-items: center; gap: 14px; padding-bottom: 8px; border-bottom: 0.5px solid var(--stroke); }
+    .seg span { font-size: calc(13px * var(--ui-scale)); padding-bottom: calc(4px * var(--ui-scale)); color: var(--fg-secondary); }
+    .seg span.on {
+      color: var(--fg-accent);
+      font-weight: 500;
+      border-bottom: var(--ring-selected-strong) solid var(--stroke-selected);
+    }
+
+    /* 左侧笔锋粗细，右侧颜色网格 */
+    .penRow { display: flex; gap: 12px; margin-top: 12px; }
+    .widths {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 4px;
+    }
+    /* 笔锋粗细：圆形图标按钮，选中 = 淡染底 + 主题色描边环 */
+    .widths button {
+      width: var(--ctl-size-dot);
+      height: var(--ctl-size-dot);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: var(--fill-rest);
+    }
+    .widths button:hover { background: var(--fill-hover); }
+    .widths button:active { background: var(--fill-press); }
+    .widths button i { display: block; border-radius: 50%; background: var(--fg); }
+    .widths button.on {
+      background: var(--accent-soft);
+      outline: var(--ring-selected) solid var(--stroke-selected);
+    }
+
+    .swatches { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .swatches i {
+      display: block;
+      height: var(--swatch-h);
+      border-radius: var(--radius-control);
+      border: 0.5px solid var(--stroke-control);
+      cursor: pointer;
+      transition: border-color var(--fast) var(--ease), outline-color var(--fast) var(--ease);
+    }
+    .swatches i:hover { border-color: var(--stroke-strong); }
+    .swatches i.on {
+      outline: var(--ring-selected-strong) solid var(--stroke-selected);
+      outline-offset: 1px;
+    }
+
+    .slide {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: var(--ctl-size);
+      padding: 5px;
+      border-radius: var(--radius-pill);
+      background: var(--fill-sunken);
+      border: 0.5px solid var(--stroke-control);
+      transition: border-color var(--fast) var(--ease);
+    }
+    /* 拖动中：描边转主题色，表示「松手即生效」 */
+    .slide.dragging { border-color: var(--stroke-selected); }
+    .slide i {
+      width: 40px;
+      height: 40px;
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: var(--fill-raised);
+      border: 0.5px solid var(--stroke-control);
+      box-shadow: inset 0 1px 0 var(--highlight);
+      color: var(--fg-secondary);   /* 把手里那三道竖线跟着主题走 */
+      cursor: grab;
+    }
+    .slide.dragging i { cursor: grabbing; }
+    .slide span { font-size: calc(13px * var(--ui-scale)); color: var(--fg-secondary); white-space: nowrap; }
+
+    /* 草稿列表：点「加载」后列出历史记录供选择。
+       保存时每份都是独立文件，所以列表可能很长——限高 + 滚动。 */
+    #draftList { width: 268px; }
+    .draftHead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      margin-bottom: 6px;
+      border-bottom: 0.5px solid var(--stroke);
+    }
+    .draftHead span { font-size: calc(13px * var(--ui-scale)); color: var(--fg-secondary); }
+    .draftBack {
+      padding: 3px 8px;
+      border-radius: var(--radius-control);
+      background: var(--fill-rest);
+      color: var(--fg-accent);
+      font-size: 12px;
+    }
+    .draftBack:hover { background: var(--fill-hover); }
+    .draftBack:active { background: var(--fill-press); }
+
+    .draftItems {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 264px;
+      overflow-y: auto;
+    }
+    /* 行容器：**不是 button** —— 里面要塞「三个点 + 弹出菜单」，
+       button 里嵌 button 是非法 HTML 且点击行为会打架（AI 会话那边同理用 div）。 */
+    .draftItem {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 10px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-tile);
+      background: var(--fill-rest);
+      text-align: left;
+      cursor: pointer;
+    }
+    .draftItem:hover {
+      background: var(--fill-hover);
+      border-color: var(--stroke-strong);
+    }
+    .draftItem:active { background: var(--fill-press); }
+    .draftItem .dMain { flex: 1 1 auto; min-width: 0; }
+    .draftItem .dTitle {
+      font-size: 12px; color: var(--fg); font-weight: 600;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .draftItem .dWhen { font-size: 12px; color: var(--fg); }
+    .draftItem .dMeta { margin-top: 3px; font-size: 11px; color: var(--fg-secondary); }
+    /* 坏草稿（2026-11-01）：在列表里就说清楚，别让用户点了才知道加载不出来 */
+    .draftItem .dMeta.bad { color: var(--danger, #A32D2D); }
+    .draftItem.bad { opacity: 0.72; }
+    .draftEmpty { padding: 18px 6px; text-align: center; font-size: 12px; color: var(--fg-secondary); }
+
+    /* ── 草稿行的「⋯」菜单：与 AI 会话（.histMore/.histMenu）完全同构 ──
+       两处保持一致：将来改外观只需改这一套语义。 */
+    .dMore {
+      flex: 0 0 auto; width: 28px; height: 28px;
+      border: none; border-radius: 8px;
+      background: transparent; color: var(--fg-secondary);
+      font-size: 18px; line-height: 1; cursor: pointer;
+    }
+    .dMore:hover { background: var(--fill-hover); color: var(--fg); }
+    .dMore.confirm { color: var(--accent); }
+    .dMenu {
+      position: absolute; right: 8px; top: 38px; z-index: 5;
+      background: var(--solid-1, var(--fill-rest));
+      border: 0.5px solid var(--stroke-control);
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.18);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .dMenu[hidden] { display: none; }
+    .dMenu button {
+      border: none; background: transparent;
+      padding: 9px 16px; text-align: left;
+      font: inherit; font-size: 13px; color: var(--fg); cursor: pointer;
+      white-space: nowrap;
+    }
+    .dMenu button:hover { background: var(--fill-hover); }
+    /* 行内重命名输入框（替代原生 prompt，理由同 AI 会话） */
+    .dEdit {
+      width: 100%; min-width: 0;
+      font: inherit; font-size: 12px; font-weight: 600;
+      padding: 3px 6px; border-radius: 8px;
+      border: 1px solid var(--accent);
+      background: var(--bg, #fff); color: var(--fg);
+      outline: none;
+    }
+
+    /* 轻量 toast：重命名 / 删除失败必须让用户看见。
+       🔴 为什么不能只落日志：按回车后"什么都没发生"是最难排查的一类体验问题，
+       用户既不知道失败、也不知道要去哪看日志（这项目的坑已经踩过好几次）。 */
+    #dToast {
+      position: absolute;
+      left: 50%; bottom: 8px;
+      transform: translateX(-50%);
+      max-width: calc(100% - 24px);
+      padding: 7px 12px;
+      border-radius: 10px;
+      background: var(--solid-1, #2D2D2D);
+      color: #fff;
+      font-size: 12px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.24);
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.16s var(--ease);
+      z-index: 20;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #dToast.show { opacity: 1; }
+    #dToast.err { background: var(--danger, #A32D2D); }
+
+    /* 退出放映按钮：**默认隐藏**，仅 PPT 放映态显示（dock.js 的 syncPptExitBtn 加 .on）。
+       隐藏用 display:none 而不是 visibility —— 后者仍占位，会让工具栏多出一段空白。 */
+    .ppt-only { display: none; }
+    .ppt-only.on { display: flex; }
+
+    /* ============================================================
+       主题 / 风格档位：只覆盖令牌，不碰任何控件规则
+       ============================================================ */
+
+    /* 深色：给 <html> 加 data-theme="dark" 即生效（选择器不限 :root，
+       挂在任意容器上也行，方便以后做分区主题）。
+       不做自动跟随（prefers-color-scheme）：教室一体机的系统主题不可控，
+       批注层要压在别人的课件上，默认值必须确定。
+       想跟随系统就把这个选择器换成 @media (prefers-color-scheme: dark)。 */
+    [data-theme="dark"] {
+      --accent-soft: #123A31;
+      --fg: #F3F3F3;
+      --fg-secondary: #A7A6A3;
+      --fg-disabled: rgba(255, 255, 255, 0.36);
+      --surface: rgba(32, 32, 32, 0.58);
+      --surface-strong: rgba(44, 44, 44, 0.82);
+      --stroke: rgba(255, 255, 255, 0.08);
+      --stroke-control: rgba(255, 255, 255, 0.12);
+      --stroke-strong: rgba(255, 255, 255, 0.18);
+      --highlight: rgba(255, 255, 255, 0.10);
+      --fill-hover: rgba(255, 255, 255, 0.06);
+      --fill-press: rgba(255, 255, 255, 0.10);
+      --fill-disabled: rgba(255, 255, 255, 0.04);
+      --fill-glass-hover: rgba(255, 255, 255, 0.05);
+      --fill-glass-press: rgba(255, 255, 255, 0.09);
+      --fill-sunken: #2B2B2B;
+      --fill-raised: #3B3B3B;
+    }
+
+    /* 紧凑档：给 <html> 加 data-density="compact"，只缩尺寸不动配色 */
+    [data-density="compact"] {
+      --ctl-size: calc(36px * var(--ui-scale));
+      --ctl-tile-pad: 8px 4px;
+      --ctl-size-dot: calc(28px * var(--ui-scale));
+      --orb-size: calc(50px * var(--ui-scale));
+      --orb-overlap: calc(-12px * var(--ui-scale));
+      --orb-half: calc(25px * var(--ui-scale));
+      --bar-pad-right: calc(15px * var(--ui-scale));
+      --bar-icon: calc(15px * var(--ui-scale));
+      --orb-icon: calc(18px * var(--ui-scale));
+      --sep-h: calc(22px * var(--ui-scale));
+    }
+
+    /* 圆润档：给 <html> 加 data-shape="round"，只改圆角 */
+    [data-shape="round"] {
+      --radius-control: 8px;
+      --radius-tile: 10px;
+      --radius-card: 12px;
+    }
+  </style>
+</head>
+<body>
+  <!-- #stack：弹窗与工具栏的整体容器。
+       窗口尺寸 = 它的 offsetWidth/Height + 14（与 CSS right/bottom 一致），
+       这样「有弹窗 / 无弹窗 / 收起」三种形态都不用单独维护尺寸常量。 -->
+  <div id="stack">
+    <div class="popover" id="more">
+      <!-- 冻结：由按钮改为开关横条（开关态与批注层双向同步） -->
+      <div class="moreSwitchRow">
+        <span class="swLabel">冻结屏幕</span>
+        <button class="switch" id="swFreeze" type="button" role="switch" aria-checked="false"><i></i></button>
+      </div>
+      <div class="moreGrid">
+        <button data-action="save">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z" /><path d="M17 21v-8H7v8" /><path d="M7 3v5h8" /></svg>
+          <span>保存</span>
+        </button>
+        <button data-action="screenshot">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" /><circle cx="12" cy="13" r="3" /></svg>
+          <span>截图</span>
+        </button>
+        <button data-action="ai">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" /></svg>
+          <span>AI 面板</span>
+        </button>
+        <button data-action="load">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+          <span>加载</span>
+        </button>
+        <button data-action="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 6 9.4a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 11 4.6V4.5a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16 6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 21.4 11H21.5a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></svg>
+          <span>设置</span>
+        </button>
+        <button data-action="quit">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+          <span>退出</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 草稿列表：点「加载」后展开，列出所有历史记录供选择 -->
+    <div class="popover" id="draftList">
+      <div class="draftHead">
+        <span>选择草稿</span>
+        <button class="draftBack" data-draft="back" type="button">返回</button>
+      </div>
+      <div class="draftItems" id="draftItems"></div>
+    </div>
+
+  <!-- 草稿操作的结果提示（成功 / 失败都要让用户看见） -->
+  <div id="dToast" role="status" aria-live="polite"></div>
+
+    <div class="popover" id="popColor">
+      <div class="seg">
+        <span class="on">色板</span>
+      </div>
+      <div class="penRow">
+        <div class="widths" id="widths"></div>
+        <div class="swatches" id="swatches"></div>
+      </div>
+    </div>
+
+    <div class="popover" id="popClear">
+      <div class="slide">
+        <i>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M8 7v10" /><path d="M12 7v10" /><path d="M16 7v10" />
+          </svg>
+        </i>
+        <span>滑动清除笔迹</span>
+      </div>
+    </div>
+
+    <div id="dock">
+      <div id="bar">
+        <button class="tool" data-tool="select">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 12.586 19 19" /><path d="M3.688 3.037a.497.497 0 0 0-.651.651l6.5 15.999a.501.501 0 0 0 .947-.062l1.569-6.083a2 2 0 0 1 1.448-1.479l6.124-1.579a.5.5 0 0 0 .063-.947z" /></svg>
+          <span>选择</span>
+        </button>
+        <button class="tool" data-tool="pen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></svg>
+          <span>笔</span>
+        </button>
+        <button class="tool" data-tool="eraser">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" /><path d="M22 21H7" /><path d="m5 11 9 9" /></svg>
+          <span>橡皮</span>
+        </button>
+        <button class="tool" data-tool="undo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" /></svg>
+          <span>撤销</span>
+        </button>
+        <button class="tool" data-tool="redo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" /></svg>
+          <span>重做</span>
+        </button>
+        <div class="sep"></div>
+        <!-- 退出放映：**仅 PPT 放映态显示**（见 dock.js 的 syncPptExitBtn）。
+             翻页小窗里也有一枚；这里放第二个入口，因为放映中 dock 可能被
+             「隐藏工具栏」设置或置底策略挪走，用户未必找得到小窗。
+             `ppt-exit` 后端早就实现了，此前前端一处都没发过 ——
+             等于改之前根本没有退出放映的入口。 -->
+        <button class="tool ppt-only" id="pptExit" type="button" title="退出放映">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <path d="m16 17 5-5-5-5" /><path d="M21 12H9" />
+          </svg>
+          <span>退出演示</span>
+        </button>
+        <button class="tool" data-tool="more">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="1.6" fill="currentColor" /><circle cx="12" cy="12" r="1.6" fill="currentColor" /><circle cx="19" cy="12" r="1.6" fill="currentColor" /></svg>
+          <span>更多</span>
+        </button>
+      </div>
+
+      <button id="orb" title="点击收起 / 拖我移动">
+        <svg class="orbPen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></svg>
+        <svg class="orbTrash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><path d="M10 11v6" /><path d="M14 11v6" /></svg>
+      </button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/dock.js"></script>
+</body>
+</html>

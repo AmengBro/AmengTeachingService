@@ -1,0 +1,9 @@
+node_modules
+dist
+*.log
+
+# 运行时数据目录（AI 配置 / 会话 / 语音模型搬运）
+.amengai/
+
+# Rust
+target/

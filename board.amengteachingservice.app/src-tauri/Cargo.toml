@@ -1,0 +1,79 @@
+[package]
+name = "amengboard"
+version = "1.0.0"
+description = "AmengBoard - 屏幕批注覆盖层"
+authors = ["A萌菌"]
+license = ""
+repository = ""
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "amengboard_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# ⚠️ 绝对不能删，且必须默认开启 —— 2026-09-19 踩到过一次大坑。
+#
+# Tauri 判断「正式包还是开发包」只看这一个 feature
+# （tauri-macros/src/context.rs：`dev: cfg!(not(feature = "custom-protocol"))`）。
+#
+# 关掉它的后果非常隐蔽且致命：
+#   dev = true → 程序不去读「内嵌进 exe 的前端资源」，
+#   而是去连 tauri.conf.json 里的 devUrl（http://127.0.0.1:1420，即 vite）。
+#   于是任何 `cargo build --release` 出来的 exe，在没跑 vite 的机器上
+#   打开就是「无法访问此界面 / 空白」，所有按钮、拖动、退出全部失效——
+#   因为页面根本没加载，JS 一行都没执行。而构建日志完全正常，极难排查。
+#
+# 默认开启 = 任何 release 构建都产出「自带前端」的正式包。
+# 需要用 vite 热更新调试时，显式关掉：`pnpm tauri dev --no-default-features`
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-log = "2"
+png = "0.17"
+base64 = "0.22"
+# AI 面板：转发请求到 OpenAI 兼容接口。
+# 用 rustls 而非 openssl，免去 Windows 上对 OpenSSL 的依赖（编译与分发都省事）。
+# 「stream」= 开启 SSE 流式读取（逐 token 推给前端，前端做打字机效果）。
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+# AI 面板的分离式配置：config.toml 放接口地址 / 模型（非敏感项）。
+# 版本与 tauri 依赖树里已有的 0.8.2 对齐，直接复用、不额外拉包。
+toml = "0.8"
+# 流式 SSE 解析需要 StreamExt（bytes_stream 的 .next()）。
+futures = "0.3"
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.61.3", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Registry",
+  # ── 离线语音识别（见 src/speech.rs）──
+  # 采音走 WASAPI，不引 cpal：本程序就是 Windows 专用，cpal 的价值主要在跨平台，
+  # 为它多背一棵依赖树不划算。
+  # LibraryLoader = LoadLibraryExW/GetProcAddress（动态加载 libvosk.dll）
+  # Shell         = ShellExecuteW（在资源管理器里打开模型目录）
+  # StructuredStorage / Variant 是 IMMDevice::Activate 的签名依赖，缺了编译不过。
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_Shell",
+  # SetWindowTheme（摘窗口主题）—— 试阻止 DWM 在窗口激活时画主题化标题栏
+  "Win32_UI_Controls",
+  # ── PPT 联动（见 src/ppt.rs）──
+  # Threading = OpenProcess / QueryFullProcessImageNameW：取前台窗口所属进程名，
+  # 用来判断它是不是 PowerPoint / WPS 的放映窗口。
+  "Win32_System_Threading",
+] }

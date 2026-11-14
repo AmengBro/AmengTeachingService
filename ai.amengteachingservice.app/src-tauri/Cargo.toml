@@ -1,0 +1,73 @@
+[package]
+name = "amengai"
+version = "1.0.0"
+description = "AmengAI - AI 助手（跨平台部分）"
+authors = ["A萌菌"]
+license = ""
+repository = ""
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "amengai_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# ⚠️ 绝对不能删，且必须默认开启 —— 理由同 board（2026-09-19 踩过的大坑）：
+# Tauri 判断「正式包还是开发包」只看这一个 feature
+# （tauri-macros/src/context.rs：`dev: cfg!(not(feature = "custom-protocol"))`）。
+# 关掉它 ⇒ release 出来的 exe 在没跑 vite 的机器上打开就是「无法访问此界面 / 空白」，
+# 所有按钮全失效，而构建日志完全正常，极难排查。
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-log = "2"
+# AI 面板：转发请求到 OpenAI 兼容接口。
+# 用 rustls 而非 openssl，免去 Windows 上对 OpenSSL 的依赖（编译与分发都省事）。
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+# AI 面板的分离式配置：config.toml 放接口地址 / 模型（非敏感项）。
+toml = "0.8"
+# 流式 SSE 解析需要 StreamExt（bytes_stream 的 .next()）。
+futures = "0.3"
+# 截图（board 的 ink 层做好框选后把 PNG 数据 URL 送过来）：
+# 解码 data URL → PNG 字节 → base64，供 AI 多模态接口使用。
+png = "0.17"
+base64 = "0.22"
+
+# ── 语音识别：**仅 Windows**（2026-10-25 拆分定案）──────────────────
+#
+# 🔴 为什么 AI 主体跨平台、语音却仍绑 Windows：
+#    `speech.rs` 整条链是 Windows 专有 ——
+#      · 采音走 WASAPI（`Win32_Media_Audio` + COM/IMMDevice），
+#        没用 cpal：本程序语音部分就是 Windows 专用，cpal 的价值在跨平台，
+#        为它多背一棵依赖树 + 重写采集层不划算；
+#      · 模型是 libvosk.dll，走 `LoadLibraryExW` 动态加载。
+#
+#    所以做法是**能力隔离而非整体放弃跨平台**：
+#      · AI 主体（对话 / 流式 / 工具调用 / 会话 / 配置）**零平台相关代码**，
+#        在 Linux 上原样编译运行；
+#      · 语音用 `#[cfg(windows)]` 包住，非 Windows 上接口返回"不可用"，
+#        AI 面板照常可用（只是没有语音输入）。
+#
+#    依赖本身已是 target-scoped，Linux 构建根本不会拉这棵树。
+[target."cfg(windows)".dependencies]
+windows = { version = "0.61.3", features = [
+  # ── 离线语音识别（见 src/speech.rs）──
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
