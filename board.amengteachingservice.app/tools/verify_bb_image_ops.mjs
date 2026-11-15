@@ -8,9 +8,10 @@
  *   · 显隐跟「黑板态 + 选择形态 + 选中图」同步
  *   · 黑板底栏 + 浮条与 dock 工具栏同款浅色亚克力 / 四态画笔 / 44px 热区
  *   · #1 退出黑板按当前工具恢复穿透；#2 置顶改回手动；#3 截图抓电脑屏幕而非 ink 层
+ *   · 11-15 黑板设置卡片抽屉：模式 tab / 背景色 / 无边开关 / 展台控制 / 作为截图插入
  *
  * ⚠️ 这是**静态/结构**探针：它证明代码骨架与联动关系，不替代真机点按验证。
- *    运行期手感（300% 缩放热区、贴图上方的浮条会不会压住手柄）仍需真机复验。
+ *    运行期手感（300% 缩放热区、抽屉会不会被 dock 跨窗口盖住）仍需真机复验。
  *
  * 用法：node tools/verify_bb_image_ops.mjs
  * 输出只用 ASCII OK/FAIL/RESULT（GBK 控制台下勾叉会乱码）。
@@ -146,8 +147,8 @@ t("C7  中间留空：两组只设 left/right，不铺满整行",
   && !/#bbBar(Left|Right)[^}]*width:\s*100/.test(html));
 t("C8  ^ 菜单向上弹、z=9（不压工具栏也不被底栏盖住）",
   hasHtml(/bottom: calc\(100% \+ 10px\)/) && hasHtml(/z-index: 9;/));
-t("C9  所有底栏按钮共用 .bbTbBtn 基类 + .bbBarBtn 胶囊",
-  (html.match(/class="bbTbBtn bbBarBtn"/g) || []).length === 5);
+t("C9  所有底栏按钮共用 .bbTbBtn 基类 + .bbBarBtn 胶囊（11-15 展台按钮 +1）",
+  (html.match(/class="bbTbBtn bbBarBtn"/g) || []).length === 6);
 t("C10 新按钮全是内联 SVG 图标，不用 emoji",
   /<button id="bbAddShot"[\s\S]{0,260}?<svg/.test(html)
   && /<button id="bbSettings"[\s\S]{0,260}?<svg/.test(html)
@@ -167,8 +168,10 @@ t("C16 【保存笔迹】主按钮＝合成含图片",
 t("C17 ^ → 不含图片 / 截图保存 分别接线",
   /dataset\.save === "ink-only"[\s\S]{0,120}?saveBlackboard\(false\)/.test(js)
   && /dataset\.save === "screenshot"[\s\S]{0,120}?saveBlackboardScreenshot\(\)/.test(js));
-t("C18 【黑板设置】接现有设置窗口",
-  /bbSettings\.addEventListener\("click"[\s\S]{0,220}?open_settings_window/.test(js));
+t("C18 【黑板设置】改成展开卡片抽屉（不再跳独立设置窗口）",
+  /bbSettings\.addEventListener\("click"[\s\S]{0,220}?toggleBbPanel\(\)/.test(js)
+  && /function toggleBbPanel[\s\S]{0,320}?closeBbSaveMenu\(\)/.test(js)
+  && !/open_settings_window/.test(js));
 t("C19 compositeBlackboard 支持 withImages 开关",
   has(/function compositeBlackboard\(withImages = true\)/)
   && /function compositeBlackboard[\s\S]{0,500}?if \(withImages\)[\s\S]{0,200}?for \(const it of bbImages\)/.test(js));
@@ -223,6 +226,76 @@ t("E10 ink.html 有 bbPeek 透视规则且用 visibility:hidden",
 t("E11 setBbPeek 只切 body class，且 finishCapture 对称关闭",
   /function setBbPeek\(on\) \{\s*document\.body\.classList\.toggle\("bbPeek", on\);\s*\}/.test(js)
   && /async function finishCapture\(\)[\s\S]{0,400}?setBbPeek\(false\)/.test(js));
+
+console.log("== F. 11-15 黑板设置卡片抽屉（浅层 UI + 状态） ==");
+t("F1  #bbPanel 抽屉在右组内、锚在【黑板设置】上方",
+  hasHtml(/<div id="bbPanel" aria-hidden="true">/)
+  && html.indexOf('id="bbSettings"') < html.indexOf('id="bbPanel"')
+  && html.indexOf('id="bbPanel"') < html.indexOf('id="hud"'));
+t("F2  抽屉 z=9 且默认 display:none / .on 才 flex",
+  /#bbPanel\s*\{[\s\S]{0,1200}?z-index:\s*9;/.test(html)
+  && /#bbPanel\.on\s*\{\s*display:\s*flex;\s*\}/.test(html));
+t("F3  顶部 [黑板模式][展台模式] 两个 tab",
+  hasHtml(/data-mode="board"/) && hasHtml(/data-mode="stage"/));
+t("F4  两张可折叠卡片（黑板设置 / 展台设置）",
+  hasHtml(/data-card="board"/) && hasHtml(/data-card="stage"/)
+  && (html.match(/data-card-toggle=/g) || []).length === 2
+  && /\.bbCard\.collapsed \.bbCardBody \{ display: none; \}/.test(html));
+t("F5  背景色两个色块（灰绿 / 黑）",
+  hasHtml(/data-bg="#35544A"/) && hasHtml(/data-bg="#1A1A1A"/));
+t("F6  无边黑板 TorF 两档",
+  hasHtml(/data-toggle="borderless"/) && hasHtml(/data-val="off"/) && hasHtml(/data-val="on"/));
+t("F7  展台设置：摄像头下拉 / 左右旋转 / 手动对焦 / 冻结开关",
+  hasHtml(/<select id="bbStageCam"/) && hasHtml(/data-stage="rotL"/)
+  && hasHtml(/data-stage="rotR"/) && hasHtml(/data-stage="focus"/)
+  && hasHtml(/data-stage="freeze"/));
+t("F8  摄像头只有一个「未接入」占位，不伪造设备名",
+  /<select id="bbStageCam"[\s\S]{0,240}?<option value="">未接入 · com 后端待实现<\/option>[\s\S]{0,90}?<\/select>/.test(html)
+  && !/Camera_seewo/.test(html));
+t("F9  面板控件热区沿用 --ctl-size（300% 缩放不另造小按钮）",
+  /\.bbSeg button \{[\s\S]{0,500}?min-height:\s*var\(--ctl-size\)/.test(html)
+  && /\.bbPanelBtn \{[\s\S]{0,500}?min-height:\s*var\(--ctl-size\)/.test(html));
+t("F10 【作为截图插入】紧跟【添加新截图】、同款双类胶囊",
+  html.indexOf('id="bbAddShot"') < html.indexOf('id="bbInsertStage"')
+  && html.indexOf('id="bbInsertStage"') < html.indexOf('id="bbBarRight"')
+  && /<button id="bbInsertStage" class="bbTbBtn bbBarBtn"/.test(html));
+t("F11 只有展台模式才显示该按钮",
+  hasHtml(/#bbInsertStage \{ display: none; \}/)
+  && hasHtml(/body\[data-bb-mode="stage"\] #bbInsertStage \{ display: inline-flex; \}/));
+t("F12 抓屏透视把抽屉一起藏（不焊进选区底图）",
+  hasHtml(/body\.bbPeek #bbPanel,/)
+  && /function setBbBarVisible[\s\S]{0,300}?closeBbPanel\(\)/.test(js));
+t("F13 底色唯一来源 bbBgColor：屏幕与合成落盘都读它",
+  !/const BB_BG =/.test(js) && /bbBg\.style\.background = bbBgColor/.test(js)
+  && /tctx\.fillStyle = bbBgColor/.test(js));
+t("F14 状态与函数齐备（模式 / 背景色 / 无边 / 展台 / 抓帧接缝）",
+  /let bbBgColor = BB_BG_DEFAULT/.test(js) && /let bbMode = "board"/.test(js)
+  && /let borderlessBlackboard = false/.test(js)
+  && /function setBbMode\(/.test(js) && /function setBbBgColor\(/.test(js)
+  && /function setBorderlessBlackboard\(/.test(js)
+  && /function syncStageControls\(/.test(js) && /async function grabStageFrame\(/.test(js));
+t("F15 setBbMode 写 body 属性 + 广播，启动时初始化为 board",
+  /document\.body\.dataset\.bbMode = bbMode/.test(js)
+  && /emit\("blackboard-mode", bbMode\)/.test(js)
+  && /setBbMode\("board"\);/.test(js));
+t("F16 设置走 save_settings 补丁；广播只认自己那两个键",
+  /invoke\("save_settings", \{ json: JSON\.stringify\(patch\) \}\)/.test(js)
+  && /typeof s\.bbBgColor === "string"[\s\S]{0,140}?setBbBgColor\(s\.bbBgColor\)/.test(js)
+  && /typeof s\.borderlessBlackboard === "boolean"[\s\S]{0,180}?setBorderlessBlackboard\(s\.borderlessBlackboard, false\)/.test(js));
+t("F17 ^ 菜单与抽屉互斥（三个方向都钉住）",
+  /function toggleBbSaveMenu[\s\S]{0,240}?if \(on\) closeBbPanel\(\)/.test(js)
+  && /function toggleBbPanel[\s\S]{0,240}?if \(on\) closeBbSaveMenu\(\)/.test(js)
+  && /function setBbBarVisible[\s\S]{0,300}?closeBbPanel\(\)/.test(js));
+t("F18 点外部 / Esc 收抽屉（Esc 仍先收 ^ 菜单）",
+  /window\.addEventListener\("pointerdown"[\s\S]{0,600}?bbPanel\.contains\(e\.target\)[\s\S]{0,160}?closeBbPanel\(\)/.test(js)
+  && /e\.key === "Escape" && !captureMode\) closeBbPanel\(\)/.test(js));
+t("F19 grabStageFrame 本轮返回 null，点击只 toast、不造假帧",
+  /async function grabStageFrame\(\) \{\s*return null;\s*\}/.test(js)
+  && /bbInsertStage\.addEventListener\("click"[\s\S]{0,600}?if \(!dataUrl\)[\s\S]{0,260}?showToast\("展台后端未接入/.test(js)
+  && /emit\("screenshot-insert", \{ dataUrl \}\)/.test(js));
+t("F20 本轮不接摄像头、不做 M2 屏蔽点数判橡皮（作用域留给黑板/展台模式）",
+  !/getUserMedia|enumerateDevices|<video/.test(js)
+  && !/borderlessBlackboard[\s\S]{0,180}?palmDetectMode/.test(js));
 
 console.log("== D. 语法 ==");
 let syntaxOk = true, syntaxErr = "";

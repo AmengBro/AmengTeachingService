@@ -32,17 +32,38 @@ const touchNEl = document.getElementById("touchN");
 const touchDimsEl = document.getElementById("touchDims");
 const touchValidEl = document.getElementById("touchValid");
 
+// ── 黑板设置抽屉（11-15）──────────────────────────────────────
+// 🔴 状态和 DOM 引用故意**提前**声明：settings-changed 监听器在 1000 行附近注册，
+//    若把 let 放到 1700 行附近，早到的设置广播会撞 ESM 顶层 TDZ。
+const bbPanel = document.getElementById("bbPanel");
+const bbSettings = document.getElementById("bbSettings");
+const bbInsertStage = document.getElementById("bbInsertStage");
+const bbStageCam = document.getElementById("bbStageCam");
+/** 黑板底色默认值；当前值 bbBgColor 是唯一来源（屏幕 + 合成落盘同源）。 */
+const BB_BG_DEFAULT = "#35544A";
+let bbBgColor = BB_BG_DEFAULT;
+/** board | stage —— 本轮只影响底栏与抽屉，不改画布行为。 */
+let bbMode = "board";
+/** 无边黑板开关：本轮只存状态；M3 无限平面将来按它 + 模式门控。 */
+let borderlessBlackboard = false;
+/** 展台侧只记状态，等 com 后端接入后由 syncStageControls() 一次性下发。 */
+const stageState = { device: "", rotation: 0, frozen: false, focusPending: false };
+
 // ── PPT 彩蛋 toast（决定⑤）─────────────────────────────────────
 // 翻页按钮已搬到独立不穿透小窗（pptpager.html），点页码 emit `ppt-easter`，
 // 这里只在全屏批注层上弹个不挡操作的 toast（pointer-events:none）。
 const pptToast = document.getElementById("pptToast");
 let pptToastTimer = null;
-listen("ppt-easter", () => {
+/** 全屏批注层上的轻提示（pointer-events:none，不挡落笔）；彩蛋与黑板设置共用。 */
+function showToast(msg) {
   if (!pptToast) return;
-  pptToast.textContent = "杂鱼～PPT不支持这个功能呢，不是希沃白板～真是杂鱼～";
+  pptToast.textContent = msg;
   pptToast.classList.add("show");
   if (pptToastTimer) clearTimeout(pptToastTimer);
   pptToastTimer = setTimeout(() => pptToast.classList.remove("show"), 2600);
+}
+listen("ppt-easter", () => {
+  showToast("杂鱼～PPT不支持这个功能呢，不是希沃白板～真是杂鱼～");
 });
 
 // ── 当前绘图状态（由工具栏广播过来）─────────────────────────────
@@ -1049,6 +1070,10 @@ listen("settings-changed", (event) => {
   if (typeof s.autoFreeze === "boolean") {
     autoFreezeOn = s.autoFreeze;
   }
+  // 黑板专属设置（11-15）：抽屉里的改动、设置窗口的改动、config.json 预置
+  // 都汇到这一条广播；只认自己那两个键，缺键不重置。
+  if (typeof s.bbBgColor === "string") setBbBgColor(s.bbBgColor);
+  if (typeof s.borderlessBlackboard === "boolean") setBorderlessBlackboard(s.borderlessBlackboard, false);
   applyEraserSettings(s);
 });
 
@@ -1172,6 +1197,8 @@ async function doAutoFreeze() {
     if (cfg && !cfg.showDebug) hud.style.display = "none";
     debugOn = !!(cfg && cfg.showDebug);
     autoFreezeOn = !!(cfg && cfg.autoFreeze);
+    if (cfg && typeof cfg.bbBgColor === "string") setBbBgColor(cfg.bbBgColor);
+    if (cfg && typeof cfg.borderlessBlackboard === "boolean") setBorderlessBlackboard(cfg.borderlessBlackboard, false);
     applyEraserSettings(cfg);
   } catch (err) {
     console.error("[ink] 读取设置失败", err);
@@ -1638,6 +1665,7 @@ captureOverlay.addEventListener("pointercancel", () => {
 window.addEventListener("keydown", (e) => {
   if (captureMode && e.key === "Escape") cancelCapture();
   else if (e.key === "Escape") closeBbSaveMenu();
+  if (e.key === "Escape" && !captureMode) closeBbPanel();
 });
 
 /** 把抓到的屏幕底图与批注层合成成一张 PNG 的 data URL。 */
@@ -1688,13 +1716,97 @@ const bbAddShot = document.getElementById("bbAddShot");
 const bbSaveGroup = document.getElementById("bbSaveGroup");
 const bbSaveMore = document.getElementById("bbSaveMore");
 const bbSaveMenu = document.getElementById("bbSaveMenu");
-const bbSettings = document.getElementById("bbSettings");
 
-/** 底栏左右两组一起显隐；收起时顺手关掉 ^ 菜单，免得菜单悬在半空。 */
+/** 底栏左右两组一起显隐；收起时顺手关掉 ^ 菜单和设置抽屉，免得悬在半空。 */
 function setBbBarVisible(on) {
   bbBarLeft.classList.toggle("on", on);
   bbBarRight.classList.toggle("on", on);
-  if (!on) closeBbSaveMenu();
+  if (!on) {
+    closeBbSaveMenu();
+    closeBbPanel();
+  }
+}
+
+/* ── 黑板设置卡片抽屉（11-15）──────────────────────────────────
+   口径（PLAN 的 >>> 修正）：黑板专属设置收进「黑板设置」下的抽屉，
+   不再跳独立设置窗口；展台模式只在底栏多一个「作为截图插入」。
+   🔴 本轮**只做 UI + 状态**：不改画布坐标、不屏蔽点数判橡皮（作用域仅限
+      黑板/展台模式，属 M2）、不接摄像头（com 后端另开一轮）。 */
+
+/** 关抽屉：与 ^ 菜单互斥；点外部 / Esc / 落笔 / 收底栏都走这里。 */
+function closeBbPanel() {
+  bbPanel.classList.remove("on");
+  bbPanel.setAttribute("aria-hidden", "true");
+  bbSettings.setAttribute("aria-expanded", "false");
+}
+function toggleBbPanel() {
+  const on = !bbPanel.classList.contains("on");
+  if (on) closeBbSaveMenu();       // 与 ^ 菜单互斥，两个都开只会互压
+  bbPanel.classList.toggle("on", on);
+  bbPanel.setAttribute("aria-hidden", String(!on));
+  bbSettings.setAttribute("aria-expanded", String(on));
+}
+
+/** 模式切换：只改 body 属性（CSS 决定【作为截图插入】显隐）+ 广播给将来用。 */
+function setBbMode(mode) {
+  bbMode = mode === "stage" ? "stage" : "board";
+  document.body.dataset.bbMode = bbMode;
+  bbPanel.querySelectorAll("#bbModeTabs button[data-mode]").forEach((b) => {
+    const on = b.dataset.mode === bbMode;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  emit("blackboard-mode", bbMode).catch(() => {});
+}
+
+/** 背景色：屏幕上的 #bbBg 与 compositeBlackboard 都读 bbBgColor，绝不出现两份。 */
+function setBbBgColor(color) {
+  const c = /^#[0-9a-fA-F]{6}$/.test(color) ? color : BB_BG_DEFAULT;
+  bbBgColor = c;
+  const el = document.getElementById("bbBg");
+  if (el) el.style.background = c;
+  bbPanel.querySelectorAll(".bbSwatch").forEach((b) => {
+    b.classList.toggle("on", b.dataset.bg.toLowerCase() === c.toLowerCase());
+  });
+}
+
+/** 无边黑板：只记状态 + 持久化；画布行为与点数判橡皮都留给 M2/M3。 */
+function setBorderlessBlackboard(on, persist = true) {
+  borderlessBlackboard = !!on;
+  bbPanel.querySelectorAll('[data-toggle="borderless"] button[data-val]').forEach((b) => {
+    const active = (b.dataset.val === "on") === borderlessBlackboard;
+    b.classList.toggle("on", active);
+    b.setAttribute("aria-pressed", String(active));
+  });
+  if (persist) persistBbPatch({ borderlessBlackboard });
+}
+
+/** 设置落盘走 save_settings 的「补丁」语义：只发改过的键，不覆写别人存的项。 */
+async function persistBbPatch(patch) {
+  try {
+    await invoke("save_settings", { json: JSON.stringify(patch) });
+    await emit("settings-changed", patch);
+  } catch (err) {
+    console.error("[ink] 黑板设置保存失败", err);
+    invoke("js_log", { msg: `[ink] 黑板设置保存失败：${err}` }).catch(() => {});
+  }
+}
+
+/**
+ * 展台控制预留接缝：com 后端落地后，这里把 stageState 一次性下发
+ * （POST /control），并改成从 /devices 填下拉。本轮只记状态、不发设备命令。
+ */
+function syncStageControls() {
+  // 后端未接入 ⇒ 不下发任何设备命令，避免「点了没反应却以为生效」。
+}
+
+/**
+ * 「作为截图插入」唯一接缝：抓展台当前帧 → dataUrl。
+ * com 摄像头后端（ATS_HOME/runtime/com.json + HTTP）落地后改成 await /frame，
+ * 调用方一行都不用改；本轮返回 null ⇒ toast 提示，绝不造假帧。
+ */
+async function grabStageFrame() {
+  return null;
 }
 
 /**
@@ -1717,13 +1829,14 @@ function closeBbSaveMenu() {
 }
 function toggleBbSaveMenu() {
   const on = !bbSaveMenu.classList.contains("on");
+  if (on) closeBbPanel();          // 与设置抽屉互斥（同为 z=9）
   bbSaveMenu.classList.toggle("on", on);
   bbSaveMore.classList.toggle("expanded", on);
   bbSaveMore.setAttribute("aria-expanded", String(on));
 }
 
-/** 黑板底色。**唯一来源**：屏幕上的 #bbBg 与合成落盘都用它。 */
-const BB_BG = "#35544A";
+/** 黑板底色唯一来源是文件开头声明的 `bbBgColor`（11-15 起可在抽屉里改）。
+ *  屏幕上的 #bbBg 与 compositeBlackboard() 都读它，别在这里再写死一份。 */
 /** 新贴图初始尺寸上限（占屏幕比例）——太大一张图会把整块黑板糊满。 */
 const BB_INIT_MAX = 0.6;
 /** 贴图最小尺寸（CSS px）：缩到 0 就再也点不到、拿不回来了，必须留护栏。 */
@@ -2138,7 +2251,7 @@ async function enterBlackboard() {
   if (blackboard) return;
   blackboard = true;
   bbPrevThrough = throughOn;
-  bbBg.style.background = BB_BG;
+  bbBg.style.background = bbBgColor;
   bbBg.style.display = "block";
   bbLayer.style.display = "block";
   // 整条通栏一次性显隐：左右两个容器用 .on 切 flex，按钮自身不再单独设 display
@@ -2210,7 +2323,7 @@ function compositeBlackboard(withImages = true) {
   tmp.width = canvas.width;
   tmp.height = canvas.height;
   const tctx = tmp.getContext("2d");
-  tctx.fillStyle = BB_BG;
+  tctx.fillStyle = bbBgColor;
   tctx.fillRect(0, 0, tmp.width, tmp.height);
   const dpr = window.devicePixelRatio || 1;
   if (withImages) {
@@ -2292,18 +2405,81 @@ bbSaveMenu.addEventListener("click", (e) => {
   if (btn.dataset.save === "ink-only") saveBlackboard(false);
   else if (btn.dataset.save === "screenshot") saveBlackboardScreenshot();
 });
-// 【黑板设置】先接现有设置窗口（M2 的无边开关将来也放这里）。
-bbSettings.addEventListener("click", () => {
+// 【黑板设置】改成展开卡片抽屉（11-15）；独立设置窗口仍由 dock「更多 → 设置」进。
+bbSettings.addEventListener("click", (e) => {
+  e.stopPropagation();
   closeBbSaveMenu();
-  invoke("open_settings_window").catch((err) =>
-    invoke("js_log", { msg: `[ink] 打开设置窗口失败：${err}` }).catch(() => {})
-  );
+  toggleBbPanel();
 });
-// 点底栏以外的地方收起 ^ 菜单；Esc 也收（与框选 Esc 分开，不抢 captureMode）。
-window.addEventListener("pointerdown", (e) => {
-  if (!bbSaveMenu.classList.contains("on")) return;
-  if (bbSaveGroup.contains(e.target)) return;
+
+// 抽屉内部：模式 tab / 卡片折叠 / 背景色 / 无边开关 / 展台控制，全部委托到容器。
+bbPanel.querySelector("#bbModeTabs").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-mode]");
+  if (btn) setBbMode(btn.dataset.mode);
+});
+bbPanel.addEventListener("click", (e) => {
+  const head = e.target.closest("button[data-card-toggle]");
+  if (head) {
+    const collapsed = head.closest(".bbCard").classList.toggle("collapsed");
+    head.setAttribute("aria-expanded", String(!collapsed));
+    return;
+  }
+  const sw = e.target.closest("button[data-bg]");
+  if (sw) {
+    setBbBgColor(sw.dataset.bg);
+    persistBbPatch({ bbBgColor });
+    return;
+  }
+  const seg = e.target.closest('[data-toggle="borderless"] button[data-val]');
+  if (seg) {
+    setBorderlessBlackboard(seg.dataset.val === "on");
+    return;
+  }
+  const stage = e.target.closest("button[data-stage]");
+  if (stage) {
+    switch (stage.dataset.stage) {
+      case "rotL": stageState.rotation -= 1; break;
+      case "rotR": stageState.rotation += 1; break;
+      case "focus": stageState.focusPending = true; break;
+      case "freeze":
+        stageState.frozen = !stageState.frozen;
+        stage.classList.toggle("on", stageState.frozen);
+        stage.setAttribute("aria-pressed", String(stageState.frozen));
+        break;
+    }
+    syncStageControls();
+    showToast("展台后端未接入（com 摄像头服务待实现），仅记录状态");
+  }
+});
+bbStageCam.addEventListener("change", () => {
+  stageState.device = bbStageCam.value;
+  syncStageControls();
+});
+
+// 【作为截图插入】展台当前帧 → 直接贴图，不框选、不落盘。
+// 本轮 grabStageFrame() 返回 null ⇒ toast 提示，不造假帧。
+bbInsertStage.addEventListener("click", async () => {
+  closeBbPanel();
   closeBbSaveMenu();
+  const dataUrl = await grabStageFrame();
+  if (!dataUrl) {
+    showToast("展台后端未接入（com 摄像头服务待实现）");
+    invoke("js_log", { msg: "[ink] 作为截图插入：展台帧不可用（后端未接入）" }).catch(() => {});
+    return;
+  }
+  emit("screenshot-insert", { dataUrl }).catch(() => {});
+});
+// 初始模式：黑板模式 ⇒ 【作为截图插入】默认藏。
+setBbMode("board");
+
+// 点底栏以外的地方收起 ^ 菜单与设置抽屉；落笔（点在画布/图片上）同样会收。
+window.addEventListener("pointerdown", (e) => {
+  if (bbSaveMenu.classList.contains("on")) {
+    if (!bbSaveGroup.contains(e.target)) closeBbSaveMenu();
+  }
+  if (bbPanel.classList.contains("on")) {
+    if (!bbPanel.contains(e.target) && !bbSettings.contains(e.target)) closeBbPanel();
+  }
 });
 
 // 框选截图的「插入」= 黑板入口：黑板没开就先开，然后把选区图贴上去。

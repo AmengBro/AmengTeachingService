@@ -32,9 +32,10 @@
     /* ── 黑板模式（截图「插入」自动进入）─────────────────────────
        层级：DOM 顺序 + 显式 z-index 一起守：
          #bg(0) < #bbBg(0，DOM 在后) < #bbLayer(1，DOM 在 #ink 前) < #ink(1)
-         < #eraserCursor(4) < #bbToolbar/#bbBarLeft/#bbBarRight(8) < #bbSaveMenu(9)
+         < #eraserCursor(4) < #bbToolbar/#bbBarLeft/#bbBarRight(8) < #bbSaveMenu(9)/#bbPanel(9)
          < #captureOverlay(10)
-       背景色只有一个来源：ink.js 的 BB_BG 常量（这里不写死颜色，由 JS 落到
+       #bbSaveMenu 与 #bbPanel 同层且由 JS 保证互斥，不会互压。
+       背景色只有一个来源：ink.js 的 bbBgColor（这里不写死颜色，由 JS 落到
        元素上），避免「合成落盘用的颜色」与「屏幕上看到的颜色」出现两份。 */
     #bbBg {
       position: absolute;
@@ -112,6 +113,7 @@
     body.bbPeek #bbToolbar,
     body.bbPeek #bbHandles,
     body.bbPeek #eraserCursor,
+    body.bbPeek #bbPanel,
     body.bbPeek #freezeTag { visibility: hidden !important; }
 
     /* ── 设计令牌（与 dock.html :root 逐项对齐）────────────────────
@@ -253,6 +255,139 @@
     }
     #bbSaveMenu.on { display: flex; }
     .bbMenuItem { justify-content: flex-start; width: 100%; }
+
+    /* ── 黑板设置卡片抽屉（11-15）────────────────────────────────
+       锚在【黑板设置】上方、只在右组里摆位：右组本身就是 absolute，
+       不开黑板时父容器 display:none ⇒ 抽屉自然跟着藏好，不用另管一条显隐链。
+       z=9 与 ^ 菜单同层（两者由 JS 保证互斥），captureOverlay(10) 仍压在最上。
+       控件热区一律 44px：教室机 300% 缩放 + 20 点触控，别另造一套小按钮。 */
+    #bbPanel {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 10px);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      width: min(320px, 86vw);
+      max-height: min(70vh, 560px);
+      overflow-y: auto;
+      padding: 10px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      color: var(--fg);
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      z-index: 9;
+    }
+    #bbPanel.on { display: flex; }
+
+    /* 顶部 [黑板模式][展台模式] + 面板内所有 [关闭][开启] / [←][→] 共用一套分段控件。
+       与 settings.html 的 .seg 同语义：.on = 主题色实填 + 反白。 */
+    .bbSeg { display: flex; gap: 6px; }
+    .bbSeg button {
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+      flex: 1;
+      min-height: var(--ctl-size);
+      padding: 0 12px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-control);
+      background: var(--surface);
+      color: var(--fg-secondary);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease);
+    }
+    .bbSeg button:hover { background: var(--surface-hover); }
+    .bbSeg button:active { transform: scale(var(--press-scale)); }
+    .bbSeg button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+    /* 卡片：可折叠，标题行本身就是 44px 的真按钮（不用 pointer-events 转发）。 */
+    .bbCard {
+      border: 0.5px solid var(--stroke-control);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.30);
+      overflow: hidden;
+    }
+    .bbCardHead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      min-height: var(--ctl-size);
+      padding: 0 12px;
+      border: 0;
+      background: transparent;
+      color: var(--fg);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .bbCardHead svg { width: 14px; height: 14px; transition: transform var(--fast) var(--ease); }
+    .bbCard.collapsed .bbCardHead svg { transform: rotate(-90deg); }
+    .bbCardBody { display: flex; flex-direction: column; gap: 6px; padding: 2px 10px 10px; }
+    .bbCard.collapsed .bbCardBody { display: none; }
+    .bbRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--ctl-size); }
+    .bbRowLabel { color: var(--fg-secondary); white-space: nowrap; }
+    .bbRow > .bbSeg { flex: 0 0 auto; }
+    .bbRow .bbSeg button { flex: 0 0 auto; min-width: 56px; }
+
+    .bbSwatches { display: flex; gap: 8px; }
+    .bbSwatch {
+      width: var(--ctl-size);
+      height: var(--ctl-size);
+      padding: 4px;
+      border: 1.5px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      cursor: pointer;
+    }
+    .bbSwatch i { display: block; width: 100%; height: 100%; border-radius: 5px; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18); }
+    .bbSwatch.on { border-color: var(--accent); }
+
+    #bbStageCam {
+      max-width: 172px;
+      min-height: 40px;
+      padding: 0 8px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-control);
+      background: var(--surface);
+      color: var(--fg);
+      font: inherit;
+      font-size: 13px;
+    }
+    .bbPanelActions { display: flex; gap: 8px; }
+    .bbPanelBtn {
+      appearance: none;
+      flex: 1;
+      min-height: var(--ctl-size);
+      padding: 0 10px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: var(--radius-control);
+      background: var(--surface);
+      color: var(--fg);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .bbPanelBtn:hover { background: var(--surface-hover); }
+    .bbPanelBtn.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .bbHint { margin: 0; color: var(--fg-secondary); font-size: 12px; }
+    #bbPanel button:focus-visible,
+    #bbStageCam:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+    /* 【作为截图插入】只在展台模式出现；ID 选择器压过 .bbTbBtn 的 inline-flex，
+       再由 body 属性选择器把可见性放回来，底栏其它按钮一行都不用改。 */
+    #bbInsertStage { display: none; }
+    body[data-bb-mode="stage"] #bbInsertStage { display: inline-flex; }
 
     /* 焦点环走 inset（外阴影一律不用，也无外扩）；颜色同 dock --focus-color */
     #bbExit:focus-visible,
@@ -547,6 +682,11 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><path d="M12 10v6M9 13h6"/></svg>
       <span>添加新截图</span>
     </button>
+    <!-- 展台模式专属：抓展台当前帧直接贴图。默认藏，靠 body[data-bb-mode] 显示。 -->
+    <button id="bbInsertStage" class="bbTbBtn bbBarBtn" type="button" title="作为截图插入（展台当前帧）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M9 11l2-2 2 2 2-2"/></svg>
+      <span>作为截图插入</span>
+    </button>
   </div>
   <div id="bbBarRight">
     <div id="bbSaveGroup">
@@ -562,10 +702,69 @@
         <button class="bbTbBtn bbMenuItem" type="button" data-save="screenshot">截图保存</button>
       </div>
     </div>
-    <button id="bbSettings" class="bbTbBtn bbBarBtn" type="button" title="黑板设置">
+    <button id="bbSettings" class="bbTbBtn bbBarBtn" type="button" title="黑板设置" aria-controls="bbPanel" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 6 9.4a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 11 4.6V4.5a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16 6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 21.4 11H21.5a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
       <span>黑板设置</span>
     </button>
+
+    <!-- 黑板设置「卡片抽屉」（11-15 A萌菌口径）：黑板专属设置都收在这里，
+         不再跳独立设置窗口；独立窗口仍由 dock「更多 → 设置」进入，只管全局项。 -->
+    <div id="bbPanel" aria-hidden="true">
+      <div class="bbSeg" id="bbModeTabs" role="tablist" aria-label="模式">
+        <button type="button" class="on" data-mode="board" role="tab" aria-selected="true">黑板模式</button>
+        <button type="button" data-mode="stage" role="tab" aria-selected="false">展台模式</button>
+      </div>
+
+      <section class="bbCard" data-card="board">
+        <button class="bbCardHead" type="button" data-card-toggle="board" aria-expanded="true">
+          <span>黑板设置</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+        <div class="bbCardBody">
+          <div class="bbRow">
+            <span class="bbRowLabel">黑板背景色</span>
+            <div class="bbSwatches" role="group" aria-label="黑板背景色">
+              <button class="bbSwatch on" type="button" data-bg="#35544A" title="灰绿" aria-label="灰绿"><i style="background:#35544A"></i></button>
+              <button class="bbSwatch" type="button" data-bg="#1A1A1A" title="黑色" aria-label="黑色"><i style="background:#1A1A1A"></i></button>
+            </div>
+          </div>
+          <div class="bbRow">
+            <span class="bbRowLabel">无边黑板</span>
+            <div class="bbSeg" data-toggle="borderless" role="group" aria-label="无边黑板">
+              <button type="button" class="on" data-val="off" aria-pressed="true">关闭</button>
+              <button type="button" data-val="on" aria-pressed="false">开启</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="bbCard" data-card="stage">
+        <button class="bbCardHead" type="button" data-card-toggle="stage" aria-expanded="true">
+          <span>展台设置</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+        <div class="bbCardBody">
+          <div class="bbRow">
+            <span class="bbRowLabel">摄像头</span>
+            <select id="bbStageCam" aria-label="摄像头">
+              <option value="">未接入 · com 后端待实现</option>
+            </select>
+          </div>
+          <div class="bbRow">
+            <span class="bbRowLabel">旋转</span>
+            <div class="bbSeg" role="group" aria-label="旋转">
+              <button type="button" data-stage="rotL" title="逆时针旋转">←</button>
+              <button type="button" data-stage="rotR" title="顺时针旋转">→</button>
+            </div>
+          </div>
+          <div class="bbPanelActions">
+            <button class="bbPanelBtn" type="button" data-stage="focus">手动对焦</button>
+            <button class="bbPanelBtn" type="button" data-stage="freeze" aria-pressed="false">冻结开关</button>
+          </div>
+          <p class="bbHint">展台控制待 com 后端接入，当前只记录状态</p>
+        </div>
+      </section>
+    </div>
   </div>
 
   <div id="hud">
