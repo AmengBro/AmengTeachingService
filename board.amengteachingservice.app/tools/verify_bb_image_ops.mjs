@@ -84,7 +84,8 @@ console.log("== B. ink.js：item 数据、删除 / 复制、显隐联动 ==");
 t("B1  绑定 bbToolbar 元素", has(/const bbToolbar = document\.getElementById\("bbToolbar"\)/));
 t("B2  addBbImage 支持自定义摆位（复制沿用原尺寸）",
   has(/function addBbImage\(dataUrl, layoutFn = layoutBbImage\)/));
-t("B3  item 存下 dataUrl", has(/const item = \{ el, dataUrl \}/));
+t("B3  item 存下 dataUrl（11-21 起另存 wx/wy 世界坐标）",
+  has(/const item = \{ el, dataUrl, wx: 0, wy: 0 \}/));
 t("B4  deleteBbImage 已定义", has(/function deleteBbImage\(item\)/));
 t("B5  copyBbImage 已定义", has(/function copyBbImage\(item\)/));
 t("B6  renderBbToolbar 已定义", has(/function renderBbToolbar\(\)/));
@@ -94,7 +95,9 @@ t("B9  删除从 bbImages 数组摘除", has(/bbImages\.splice\(i, 1\)/));
 t("B10 删除移除 DOM 节点", has(/item\.el\.remove\(\)/));
 t("B11 复制读的是 item.dataUrl，不是 DOM", has(/addBbImage\(item\.dataUrl, \(el\) =>/));
 t("B12 复制沿用原图当前宽高", has(/el\.style\.width = w \+ "px"/));
-t("B13 复制向右下错开", has(/clamp\(l \+ 28, 0, Math\.max\(0, W - w\)\)/));
+t("B13 复制向右下错开 28px（无边模式不夹屏）",
+  /const nx = l \+ 28, ny = t \+ 28/.test(js)
+  && /panEnabled\(\) \? nx : clamp\(nx, 0, Math\.max\(0, W - w\)\)/.test(js));
 t("B14 复制后选中新图", has(/selectBbImage\(copy\)/));
 t("B15 renderBbHandles 收起分支也刷新浮条",
   /if \(!blackboard \|\| !el\) \{\s*bbHandles\.classList\.remove\("on"\);\s*renderBbToolbar\(\);/.test(js));
@@ -147,8 +150,8 @@ t("C7  中间留空：两组只设 left/right，不铺满整行",
   && !/#bbBar(Left|Right)[^}]*width:\s*100/.test(html));
 t("C8  ^ 菜单向上弹、z=9（不压工具栏也不被底栏盖住）",
   hasHtml(/bottom: calc\(100% \+ 10px\)/) && hasHtml(/z-index: 9;/));
-t("C9  所有底栏按钮共用 .bbTbBtn 基类 + .bbBarBtn 胶囊（11-15 展台按钮 +1）",
-  (html.match(/class="bbTbBtn bbBarBtn"/g) || []).length === 6);
+t("C9  所有底栏按钮共用 .bbTbBtn 基类 + .bbBarBtn 胶囊（11-15 展台 +1、11-21 抓手 +1）",
+  (html.match(/class="bbTbBtn bbBarBtn"/g) || []).length === 7);
 t("C10 新按钮全是内联 SVG 图标，不用 emoji",
   /<button id="bbAddShot"[\s\S]{0,260}?<svg/.test(html)
   && /<button id="bbSettings"[\s\S]{0,260}?<svg/.test(html)
@@ -293,9 +296,84 @@ t("F19 grabStageFrame 本轮返回 null，点击只 toast、不造假帧",
   /async function grabStageFrame\(\) \{\s*return null;\s*\}/.test(js)
   && /bbInsertStage\.addEventListener\("click"[\s\S]{0,600}?if \(!dataUrl\)[\s\S]{0,260}?showToast\("展台后端未接入/.test(js)
   && /emit\("screenshot-insert", \{ dataUrl \}\)/.test(js));
-t("F20 本轮不接摄像头、不做 M2 屏蔽点数判橡皮（作用域留给黑板/展台模式）",
+t("F20 不接摄像头；未改 palmDetectMode 全局开关（手势互斥只限黑板/展台模式）",
   !/getUserMedia|enumerateDevices|<video/.test(js)
-  && !/borderlessBlackboard[\s\S]{0,180}?palmDetectMode/.test(js));
+  && !/function setBorderlessBlackboard[\s\S]{0,500}?palmDetectMode\s*=/.test(js));
+
+console.log("== G. 11-21 无边黑板 · 无限平移 MVP（真落地，不再只是开关） ==");
+t("G1  panX/panY 是唯一视口原点，世界 = 屏幕 + pan，且只在黑板+无边生效",
+  /let panX = 0;[\s\S]{0,80}?let panY = 0;/.test(js)
+  && /function panEnabled\(\) \{\s*return blackboard && borderlessBlackboard;\s*\}/.test(js)
+  && /function toWorldX\(x\) \{ return x \+ panX; \}/.test(js)
+  && /function toWorldY\(y\) \{ return y \+ panY; \}/.test(js));
+t("G2  redraw 清屏在无平移变换下做、绘制时整层平移（无拖影）",
+  /function redraw\(\)[\s\S]{0,400}?ctx\.setTransform\(dpr, 0, 0, dpr, 0, 0\);[\s\S]{0,260}?ctx\.clearRect\(0, 0, viewW, viewH\)[\s\S]{0,200}?ctx\.setTransform\(dpr, 0, 0, dpr, -panX \* dpr, -panY \* dpr\)/.test(js));
+t("G3  视口剔除：屏外笔画不画（绘制量与内容总量无关）",
+  /function strokeVisible\(s\)[\s\S]{0,420}?b\.maxX >= panX[\s\S]{0,220}?b\.minY <= panY \+ viewH/.test(js)
+  && /if \(strokeVisible\(stroke\)\) paintStroke\(stroke\)/.test(js));
+t("G4  所有落笔 / 采样 / 橡皮路径点都转世界坐标",
+  (js.match(/toWorldX\(/g) || []).length >= 8
+  && !/active\.points\.push\(\{ x: e\.clientX, y: e\.clientY \}\)/.test(js)
+  && !/active\.points\.push\(\{ x: ce\.clientX, y: ce\.clientY \}\)/.test(js));
+t("G5  setPan 逐张重排贴图 DOM 屏幕坐标（不用容器 transform，裁剪区不乱跑）",
+  /function setPan\(nx, ny\)[\s\S]{0,520}?it\.el\.style\.left = Math\.round\(\(it\.wx \|\| 0\) - panX\)/.test(js)
+  && !/#bbLayer[\s\S]{0,200}?transform:\s*translate/.test(html));
+t("G6  贴图世界坐标在初次布局 / 拖拽 / 缩放三处都回写",
+  /const place = \(\) => \{ layoutFn\(el\); syncBbWorld\(item\); \}/.test(js)
+  && (js.match(/syncBbWorld\(s\.item\)/g) || []).length === 2);
+t("G7  无边模式放开夹屏（拖拽 / 缩放 / resize 护栏都认 panEnabled）",
+  /function clampBbEl\(el\) \{\s*if \(panEnabled\(\)\) return;/.test(js)
+  && /if \(!panEnabled\(\)\) \{\s*if \(l < 0\) l = 0;/.test(js)
+  && (js.match(/panEnabled\(\) \? /g) || []).length >= 3);
+t("G8  抓手按钮：双类胶囊 + 只在无边开启时显示 + .on 高亮",
+  /<button id="bbPanBtn" class="bbTbBtn bbBarBtn"/.test(html)
+  && /#bbPanBtn \{ display: none; \}/.test(html)
+  && /body\[data-borderless="on"\] #bbPanBtn \{ display: inline-flex; \}/.test(html)
+  && /\.bbTbBtn\.bbBarBtn\.on \{/.test(html));
+t("G9  抓手点击切 panToolOn 并撤销正在写的一笔",
+  /bbPanBtn\.addEventListener\("click"[\s\S]{0,420}?panToolOn = !panToolOn[\s\S]{0,220}?if \(active\) \{ active = null; redraw\(\); \}/.test(js));
+t("G10 pan 手势分支排在「选择 / 书写 / 手掌判定」之前（优先分流）",
+  js.indexOf("if (panEnabled()) {\n    const n = activePointers.size;") < js.indexOf('blackboard && tool === "select"'));
+t("G11 2~3 指进入平移并撤销正在写的这一笔（希沃口径）",
+  /if \(panToolOn \|\| n >= 2\)[\s\S]{0,320}?if \(active\) \{ active = null; redraw\(\); \}[\s\S]{0,320}?panGesture = \{ cx, cy, panX, panY \}/.test(js));
+t("G12 平移按触点平均位移反向移动视口原点，pan 不设上下限",
+  /setPan\(panGesture\.panX - \(cx - panGesture\.cx\), panGesture\.panY - \(cy - panGesture\.cy\)\)/.test(js)
+  && !/clamp\(.*panX/.test(js));
+t("G13 抬指重设基准（3 指→2 指不跳），抓手抬起即收",
+  /if \(panGesture\) \{[\s\S]{0,600}?panGesture\.panX = panX;[\s\S]{0,160}?\} else \{\s*panGesture = null;/.test(js));
+t("G14 手势与点数判橡皮互斥，但不改设置页 / 全局判定",
+  /只在这两种模式下让位/.test(js)
+  && !/function setBorderlessBlackboard[\s\S]{0,500}?palmDetectMode\s*=/.test(js));
+t("G15 关闭开关 bakePan 烘回屏幕系 + pan 归零 + 抓手复位（逐像素回退旧版）",
+  /if \(borderlessBlackboard && !next\) \{[\s\S]{0,120}?bakePan\(\);[\s\S]{0,220}?panToolOn = false;/.test(js)
+  && /function bakePan\(\)[\s\S]{0,700}?setPan\(0, 0\);/.test(js));
+t("G16 进 / 出黑板都把 pan 归零（不跨会话保留）",
+  /async function enterBlackboard\(\)[\s\S]{0,700}?setPan\(0, 0\);/.test(js)
+  && /async function exitBlackboard\(\)[\s\S]{0,1800}?setPan\(0, 0\);/.test(js));
+t("G17 主按钮按全部内容包围盒合成：重放世界坐标笔迹到透明离屏画布（不挖底色）",
+  /const bounds = contentBounds\(withImages\)/.test(js)
+  && /function contentBounds\(withImages\)[\s\S]{0,900}?if \(!panEnabled\(\)\) return null;/.test(js)
+  && /const layer = document\.createElement\("canvas"\)/.test(js)
+  && /for \(const s of strokes\) paintStroke\(s, lctx\);/.test(js)
+  && /tctx\.drawImage\(layer, 0, 0\);/.test(js));
+t("G18 包围盒超上限等比缩小、非无边 / 无内容仍按视口合成（旧行为不回归）",
+  /BB_SAVE_MAX \/ tmp\.width/.test(js)
+  && /if \(!bounds\) \{[\s\S]{0,700}?tctx\.drawImage\(canvas, 0, 0\);/.test(js));
+t("G19 「截图保存」仍按电脑屏幕视口，不受平移影响",
+  /async function saveBlackboardScreenshot\(\)[\s\S]{0,1400}?invoke\("capture_screen", \{ excludeInk: true \}\)/.test(js)
+  && !/function saveBlackboardScreenshot[\s\S]{0,1400}?compositeBlackboard/.test(js));
+t("G20 草稿带 __view pan 快照（仍是纯数组、Rust 零改动），旧草稿按 pan=0 兼容",
+  /exported\[0\] = \{ \.\.\.exported\[0\], __view: \{ panX, panY \} \}/.test(js)
+  && /const view = parsed\.length && parsed\[0\] && parsed\[0\]\.__view/.test(js)
+  && /view && typeof view\.panX === "number" \? view\.panX : 0/.test(js));
+t("G21 底色铺视口不随内容走；本轮不引入缩放（无 ctx.scale / 无画布上限）",
+  !/#bbBg\s*\{[\s\S]{0,240}?transform/.test(html)
+  && !/ctx\.scale\(/.test(js)
+  && !/BB_CANVAS_MAX|MAX_SCALE/.test(js));
+t("G22 本轮仍不接摄像头、不改 ^ 保存语义（三项保存入口原样）",
+  !/getUserMedia|enumerateDevices|<video/.test(js)
+  && /if \(btn\.dataset\.save === "ink-only"\) saveBlackboard\(false\)/.test(js)
+  && /else if \(btn\.dataset\.save === "screenshot"\) saveBlackboardScreenshot\(\)/.test(js));
 
 console.log("== D. 语法 ==");
 let syntaxOk = true, syntaxErr = "";
