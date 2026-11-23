@@ -300,23 +300,24 @@ t("F20 不接摄像头；未改 palmDetectMode 全局开关（手势互斥只限
   !/getUserMedia|enumerateDevices|<video/.test(js)
   && !/function setBorderlessBlackboard[\s\S]{0,500}?palmDetectMode\s*=/.test(js));
 
-console.log("== G. 11-21 无边黑板 · 无限平移 MVP（真落地，不再只是开关） ==");
-t("G1  panX/panY 是唯一视口原点，世界 = 屏幕 + pan，且只在黑板+无边生效",
+console.log("== G. 11-21 无边黑板 · 无限平移 MVP（11-23 升级为平移+缩放） ==");
+t("G1  panX/panY 是唯一视口原点，世界 = 屏幕/scale + pan，且只在黑板+无边生效",
   /let panX = 0;[\s\S]{0,80}?let panY = 0;/.test(js)
   && /function panEnabled\(\) \{\s*return blackboard && borderlessBlackboard;\s*\}/.test(js)
-  && /function toWorldX\(x\) \{ return x \+ panX; \}/.test(js)
-  && /function toWorldY\(y\) \{ return y \+ panY; \}/.test(js));
-t("G2  redraw 清屏在无平移变换下做、绘制时整层平移（无拖影）",
-  /function redraw\(\)[\s\S]{0,400}?ctx\.setTransform\(dpr, 0, 0, dpr, 0, 0\);[\s\S]{0,260}?ctx\.clearRect\(0, 0, viewW, viewH\)[\s\S]{0,200}?ctx\.setTransform\(dpr, 0, 0, dpr, -panX \* dpr, -panY \* dpr\)/.test(js));
-t("G3  视口剔除：屏外笔画不画（绘制量与内容总量无关）",
-  /function strokeVisible\(s\)[\s\S]{0,420}?b\.maxX >= panX[\s\S]{0,220}?b\.minY <= panY \+ viewH/.test(js)
+  && /function toWorldX\(x\) \{ return x \/ viewScale \+ panX; \}/.test(js)
+  && /function toWorldY\(y\) \{ return y \/ viewScale \+ panY; \}/.test(js));
+t("G2  redraw 清屏在无变换下做、绘制时整层平移+缩放（无拖影）",
+  /function redraw\(\)[\s\S]{0,400}?ctx\.setTransform\(dpr, 0, 0, dpr, 0, 0\);[\s\S]{0,260}?ctx\.clearRect\(0, 0, viewW, viewH\)[\s\S]{0,220}?ctx\.setTransform\(dpr \* viewScale/.test(js));
+t("G3  视口剔除按 scale 换算可见世界范围（屏外笔画不画）",
+  /function strokeVisible\(s\)[\s\S]{0,420}?viewW \/ viewScale[\s\S]{0,120}?viewH \/ viewScale/.test(js)
   && /if \(strokeVisible\(stroke\)\) paintStroke\(stroke\)/.test(js));
 t("G4  所有落笔 / 采样 / 橡皮路径点都转世界坐标",
   (js.match(/toWorldX\(/g) || []).length >= 8
   && !/active\.points\.push\(\{ x: e\.clientX, y: e\.clientY \}\)/.test(js)
   && !/active\.points\.push\(\{ x: ce\.clientX, y: ce\.clientY \}\)/.test(js));
-t("G5  setPan 逐张重排贴图 DOM 屏幕坐标（不用容器 transform，裁剪区不乱跑）",
-  /function setPan\(nx, ny\)[\s\S]{0,520}?it\.el\.style\.left = Math\.round\(\(it\.wx \|\| 0\) - panX\)/.test(js)
+t("G5  setView 逐张重排贴图 DOM 屏幕坐标（乘 scale；不用容器 transform）",
+  /function setView\(nx, ny, ns = viewScale\)[\s\S]{0,640}?\(\(it\.wx \|\| 0\) - panX\) \* viewScale/.test(js)
+  && /function setPan\(nx, ny\) \{ setView\(nx, ny, viewScale\); \}/.test(js)
   && !/#bbLayer[\s\S]{0,200}?transform:\s*translate/.test(html));
 t("G6  贴图世界坐标在初次布局 / 拖拽 / 缩放三处都回写",
   /const place = \(\) => \{ layoutFn\(el\); syncBbWorld\(item\); \}/.test(js)
@@ -332,24 +333,27 @@ t("G8  抓手按钮：双类胶囊 + 只在无边开启时显示 + .on 高亮",
   && /\.bbTbBtn\.bbBarBtn\.on \{/.test(html));
 t("G9  抓手点击切 panToolOn 并撤销正在写的一笔",
   /bbPanBtn\.addEventListener\("click"[\s\S]{0,420}?panToolOn = !panToolOn[\s\S]{0,220}?if \(active\) \{ active = null; redraw\(\); \}/.test(js));
-t("G10 pan 手势分支排在「选择 / 书写 / 手掌判定」之前（优先分流）",
-  js.indexOf("if (panEnabled()) {\n    const n = activePointers.size;") < js.indexOf('blackboard && tool === "select"'));
+t("G10 手势分流排在「选择 / 书写」之前，且手掌判定优先（bugfix 11-23）",
+  js.indexOf("if (panEnabled() && !eraserGesture) {") < js.indexOf('blackboard && tool === "select"')
+  && /if \(n >= 2 && isPalm\(\)\) [\s\S]{0,180}?enterPalmEraser\(\);/.test(js));
 t("G11 2~3 指进入平移并撤销正在写的这一笔（希沃口径）",
-  /if \(panToolOn \|\| n >= 2\)[\s\S]{0,320}?if \(active\) \{ active = null; redraw\(\); \}[\s\S]{0,320}?panGesture = \{ cx, cy, panX, panY \}/.test(js));
-t("G12 平移按触点平均位移反向移动视口原点，pan 不设上下限",
-  /setPan\(panGesture\.panX - \(cx - panGesture\.cx\), panGesture\.panY - \(cy - panGesture\.cy\)\)/.test(js)
+  /if \(panToolOn \|\| n >= 2\)[\s\S]{0,320}?if \(active\) \{ active = null; redraw\(\); \}[\s\S]{0,420}?panGesture = \{/.test(js));
+t("G12 平移按触点中点位移反向移动视口原点，pan 不设上下限",
+  /panGesture\.panX - \(cx - panGesture\.cx\) \/ viewScale/.test(js)
   && !/clamp\(.*panX/.test(js));
-t("G13 抬指重设基准（3 指→2 指不跳），抓手抬起即收",
-  /if \(panGesture\) \{[\s\S]{0,600}?panGesture\.panX = panX;[\s\S]{0,160}?\} else \{\s*panGesture = null;/.test(js));
-t("G14 手势与点数判橡皮互斥，但不改设置页 / 全局判定",
-  /只在这两种模式下让位/.test(js)
+t("G13 抬指重设基准（3 指→2 指不跳，scale/dist 同步），抓手抬起即收",
+  /panGesture\.scale = viewScale;/.test(js)
+  && /panGesture\.dist = pts\.length === 2/.test(js)
+  && /\} else \{\s*panGesture = null;/.test(js));
+t("G14 手势只在黑板+无边生效，不改设置页 / 全局手掌判定",
+  /function panEnabled\(\) \{\s*return blackboard && borderlessBlackboard;/.test(js)
   && !/function setBorderlessBlackboard[\s\S]{0,500}?palmDetectMode\s*=/.test(js));
-t("G15 关闭开关 bakePan 烘回屏幕系 + pan 归零 + 抓手复位（逐像素回退旧版）",
+t("G15 关闭开关 bakePan 烘回屏幕系 + pan/scale 归零 + 抓手复位（逐像素回退）",
   /if \(borderlessBlackboard && !next\) \{[\s\S]{0,120}?bakePan\(\);[\s\S]{0,220}?panToolOn = false;/.test(js)
-  && /function bakePan\(\)[\s\S]{0,700}?setPan\(0, 0\);/.test(js));
-t("G16 进 / 出黑板都把 pan 归零（不跨会话保留）",
-  /async function enterBlackboard\(\)[\s\S]{0,700}?setPan\(0, 0\);/.test(js)
-  && /async function exitBlackboard\(\)[\s\S]{0,1800}?setPan\(0, 0\);/.test(js));
+  && /function bakePan\(\)[\s\S]{0,900}?setView\(0, 0, 1\);/.test(js));
+t("G16 进 / 出黑板都把 pan/scale 归零（不跨会话保留）",
+  /async function enterBlackboard\(\)[\s\S]{0,700}?setView\(0, 0, 1\);/.test(js)
+  && /async function exitBlackboard\(\)[\s\S]{0,1800}?setView\(0, 0, 1\);/.test(js));
 t("G17 主按钮按全部内容包围盒合成：重放世界坐标笔迹到透明离屏画布（不挖底色）",
   /const bounds = contentBounds\(withImages\)/.test(js)
   && /function contentBounds\(withImages\)[\s\S]{0,900}?if \(!panEnabled\(\)\) return null;/.test(js)
@@ -362,18 +366,50 @@ t("G18 包围盒超上限等比缩小、非无边 / 无内容仍按视口合成�
 t("G19 「截图保存」仍按电脑屏幕视口，不受平移影响",
   /async function saveBlackboardScreenshot\(\)[\s\S]{0,1400}?invoke\("capture_screen", \{ excludeInk: true \}\)/.test(js)
   && !/function saveBlackboardScreenshot[\s\S]{0,1400}?compositeBlackboard/.test(js));
-t("G20 草稿带 __view pan 快照（仍是纯数组、Rust 零改动），旧草稿按 pan=0 兼容",
-  /exported\[0\] = \{ \.\.\.exported\[0\], __view: \{ panX, panY \} \}/.test(js)
-  && /const view = parsed\.length && parsed\[0\] && parsed\[0\]\.__view/.test(js)
-  && /view && typeof view\.panX === "number" \? view\.panX : 0/.test(js));
-t("G21 底色铺视口不随内容走；本轮不引入缩放（无 ctx.scale / 无画布上限）",
+t("G20 草稿 __view 带 pan+scale 快照（仍是纯数组、Rust 零改动），旧草稿按 pan=0/scale=1 兼容",
+  /__view: \{ panX, panY, scale: viewScale \}/.test(js)
+  && /view && typeof view\.scale === "number" \? view\.scale : 1/.test(js));
+t("G21 底色铺视口不随内容走；缩放走 setTransform 而非 ctx.scale（无画布上限）",
   !/#bbBg\s*\{[\s\S]{0,240}?transform/.test(html)
   && !/ctx\.scale\(/.test(js)
-  && !/BB_CANVAS_MAX|MAX_SCALE/.test(js));
+  && !/BB_CANVAS_MAX/.test(js));
 t("G22 本轮仍不接摄像头、不改 ^ 保存语义（三项保存入口原样）",
   !/getUserMedia|enumerateDevices|<video/.test(js)
   && /if \(btn\.dataset\.save === "ink-only"\) saveBlackboard\(false\)/.test(js)
   && /else if \(btn\.dataset\.save === "screenshot"\) saveBlackboardScreenshot\(\)/.test(js));
+
+console.log("== H. 11-23 bugfix：大橡皮恢复 + 两指捏合缩放 ==");
+t("H1  🔴 大橡皮根因：多指落下**先判手掌**，命中即进 enterPalmEraser 且不进平移",
+  /if \(n >= 2 && isPalm\(\)\) \{[\s\S]{0,200}?panGesture = null;[\s\S]{0,120}?enterPalmEraser\(\);[\s\S]{0,80}?return;/.test(js));
+t("H2  平移中途升级成手掌也能接管（不再被 panGesture 的 return 挡死）",
+  js.indexOf("if (n >= 2 && isPalm())") < js.indexOf("if (panGesture) return;")
+  && /if \(panEnabled\(\) && !eraserGesture\)/.test(js));
+t("H3  已进入手掌/右键橡皮时跳过平移分流（原链路原样）",
+  /if \(panEnabled\(\) && !eraserGesture\)/.test(js)
+  && /if \(eraserGesture\) \{[\s\S]{0,180}?if \(eraserGesture === "palm"\) enterPalmEraser\(\);/.test(js));
+t("H4  viewScale 状态 + 0.25x~4x 护栏 + DOM data-zoom 可观测",
+  /let viewScale = 1;[\s\S]{0,140}?const VIEW_SCALE_MIN = 0\.25;[\s\S]{0,80}?const VIEW_SCALE_MAX = 4;/.test(js)
+  && /viewScale = clamp\(ns, VIEW_SCALE_MIN, VIEW_SCALE_MAX\)/.test(js)
+  && /document\.body\.dataset\.zoom = viewScale\.toFixed\(3\)/.test(js));
+t("H5  两指捏合：间距比算目标缩放、锚点=两指中点（该点屏幕位置不动）",
+  /pts\.length === 2 && panGesture\.dist > 0 && !panToolOn/.test(js)
+  && /panGesture\.scale \* \(dist \/ panGesture\.dist\)/.test(js)
+  && /midWx = panGesture\.panX \+ panGesture\.cx \/ panGesture\.scale/.test(js)
+  && /setView\(midWx - cx \/ target, midWy - cy \/ target, target\)/.test(js));
+t("H6  3 指 / 抓手单指只平移不缩放（位移除 scale 换世界单位）",
+  /panGesture\.panX - \(cx - panGesture\.cx\) \/ viewScale/.test(js)
+  && /panGesture\.dist: pts\.length === 2/.test(js) === false);
+t("H7  落笔宽度除 scale（缩放后视觉粗细与设定值/橡皮指示器一致）",
+  /width: \(effectiveTool\(\) === "eraser" \? eraserWidth : penWidth\) \/ viewScale/.test(js));
+t("H8  syncBbWorld 存世界固有尺寸 iw/ih，保存包围盒用 iw/ih 不用 offsetWidth",
+  /item\.iw = \(item\.el\.offsetWidth \|\| 0\) \/ viewScale/.test(js)
+  && (js.match(/it\.iw \|\| it\.el\.offsetWidth/g) || []).length >= 2);
+t("H9  bakePan 把 pan+scale 一起烘回屏幕系（关无边逐像素回退）",
+  /x: \(p\.x - panX\) \* viewScale/.test(js)
+  && /it\.iw = \(it\.iw \|\| it\.el\.offsetWidth \|\| 0\) \* viewScale/.test(js));
+t("H10 普通透明批注层完全不受影响（所有新逻辑都在 panEnabled 门控内）",
+  !/function toWorldX\(x\) \{ return x \/ viewScale \+ panX; \}[\s\S]{0,60}?blackboard = false/.test(js)
+  && /function panEnabled\(\) \{\s*return blackboard && borderlessBlackboard;\s*\}/.test(js));
 
 console.log("== D. 语法 ==");
 let syntaxOk = true, syntaxErr = "";

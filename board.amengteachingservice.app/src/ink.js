@@ -56,6 +56,10 @@ const stageState = { device: "", rotation: 0, frozen: false, focusPending: false
 //    pan 归零 ⇒ 与旧版逐像素一致，普通透明批注层完全不受影响。
 let panX = 0;
 let panY = 0;
+/** 视图缩放（无边模式）：1 = 1:1。世界坐标与缩放无关；屏幕 = (世界 - pan) * scale。 */
+let viewScale = 1;
+const VIEW_SCALE_MIN = 0.25;
+const VIEW_SCALE_MAX = 4;
 /** 抓手工具（单指拖动画布）是否选中；只在无边模式下可见。 */
 let panToolOn = false;
 /** 平移会话：{cx,cy,panX,panY} = 触点中点 + 手势起点的 pan。 */
@@ -72,8 +76,8 @@ const bbPanBtn = document.getElementById("bbPanBtn");
 function panEnabled() {
   return blackboard && borderlessBlackboard;
 }
-function toWorldX(x) { return x + panX; }
-function toWorldY(y) { return y + panY; }
+function toWorldX(x) { return x / viewScale + panX; }
+function toWorldY(y) { return y / viewScale + panY; }
 
 // ── PPT 彩蛋 toast（决定⑤）─────────────────────────────────────
 // 翻页按钮已搬到独立不穿透小窗（pptpager.html），点页码 emit `ppt-easter`，
@@ -187,31 +191,46 @@ let viewH = 0;
  * 贴图不用容器 transform（会连裁剪区一起搬走），而是逐张重算 DOM 的屏幕坐标：
  * 命中测试 / 手柄 / 浮条 / 拖拽全都继续读 style.left，天然不用改。
  */
-function setPan(nx, ny) {
+function setView(nx, ny, ns = viewScale) {
   panX = nx;
   panY = ny;
+  viewScale = clamp(ns, VIEW_SCALE_MIN, VIEW_SCALE_MAX);
   document.body.dataset.pan = `${Math.round(panX)},${Math.round(panY)}`;
+  document.body.dataset.zoom = viewScale.toFixed(3);
+  // 图片 DOM 存**屏幕** left/top；世界坐标 → 屏幕要乘缩放（wx 是世界单位）。
   for (const it of bbImages) {
-    it.el.style.left = Math.round((it.wx || 0) - panX) + "px";
-    it.el.style.top = Math.round((it.wy || 0) - panY) + "px";
+    it.el.style.left = Math.round(((it.wx || 0) - panX) * viewScale) + "px";
+    it.el.style.top = Math.round(((it.wy || 0) - panY) * viewScale) + "px";
+    if (it.iw > 0) it.el.style.width = Math.round(it.iw * viewScale) + "px";
+    if (it.ih > 0) it.el.style.height = Math.round(it.ih * viewScale) + "px";
   }
   renderBbHandles();
   redraw();
 }
+/** 只改视口原点、保持缩放不变（旧调用点零改动）。 */
+function setPan(nx, ny) { setView(nx, ny, viewScale); }
 
 /**
  * 关闭无边开关时把世界坐标烘回屏幕系：内容在屏幕上原地不动，
  * pan 归零 ⇒ 之后所有旧代码路径（保存 / 草稿 / 命中）逐像素等同旧版。
  */
 function bakePan() {
-  if (!panX && !panY) return;
+  if (!panX && !panY && viewScale === 1) return;
+  // 世界 → 屏幕：先减视口原点，再乘缩放（关无边后 scale=1、pan=0 ⇒ 屏幕系）。
+  const toScreen = (p) => ({ x: (p.x - panX) * viewScale, y: (p.y - panY) * viewScale });
   for (const s of strokes) {
-    s.points = s.points.map((p) => ({ x: p.x - panX, y: p.y - panY }));
+    s.points = s.points.map(toScreen);
     strokeBoxes.delete(s);
   }
-  if (active) active.points = active.points.map((p) => ({ x: p.x - panX, y: p.y - panY }));
-  for (const it of bbImages) { it.wx -= panX; it.wy -= panY; }
-  setPan(0, 0);
+  if (active) active.points = active.points.map(toScreen);
+  for (const it of bbImages) {
+    it.wx = (it.wx - panX) * viewScale;
+    it.wy = (it.wy - panY) * viewScale;
+    // 图片尺寸从世界单位烘回屏幕像素：把当前显示尺寸作为新的固有尺寸。
+    it.iw = (it.iw || it.el.offsetWidth || 0) * viewScale;
+    it.ih = (it.ih || it.el.offsetHeight || 0) * viewScale;
+  }
+  setView(0, 0, 1);
 }
 
 /** 笔画 / 橡皮的影响范围（世界坐标）。橡皮要按矩形章尺寸外扩，否则会被误剔除。 */
@@ -237,8 +256,10 @@ function strokeBBox(s) {
 /** 视口剔除：只画与当前视口相交的笔画 ⇒ 无限平移下绘制量与内容总量无关。 */
 function strokeVisible(s) {
   const b = strokeBBox(s);
-  return b.maxX >= panX && b.minX <= panX + viewW &&
-         b.maxY >= panY && b.minY <= panY + viewH;
+  const vx1 = panX + viewW / viewScale;
+  const vy1 = panY + viewH / viewScale;
+  return b.maxX >= panX && b.minX <= vx1 &&
+         b.maxY >= panY && b.minY <= vy1;
 }
 
 /** 全部内容的世界坐标包围盒；没有内容 / 没开无边时返回 null（沿用旧视口合成）。 */
@@ -254,7 +275,8 @@ function contentBounds(withImages) {
   }
   if (withImages) {
     for (const it of bbImages) {
-      const w = it.el.offsetWidth, h = it.el.offsetHeight;
+      // 固有尺寸存的是世界单位（it.iw/ih），不是随缩放浮动的 DOM offsetWidth。
+      const w = it.iw || it.el.offsetWidth, h = it.ih || it.el.offsetHeight;
       if (w < 1 || h < 1) continue;
       const x = it.wx || 0, y = it.wy || 0;
       if (x < minX) minX = x;
@@ -358,8 +380,9 @@ function redraw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, viewW, viewH);
-  // 世界坐标 → 屏幕：整层统一平移，stroke 数据本身一个字都不用改。
-  ctx.setTransform(dpr, 0, 0, dpr, -panX * dpr, -panY * dpr);
+  // 世界坐标 → 屏幕：整层统一「先平移再缩放」，stroke 数据本身一个字都不用改。
+  // canvas 变换 a=dpr*scale，e=-panX*dpr*scale ⇒ 世界点 P 落到屏幕 (P-pan)*scale。
+  ctx.setTransform(dpr * viewScale, 0, 0, dpr * viewScale, -panX * dpr * viewScale, -panY * dpr * viewScale);
   for (const stroke of strokes) {
     // 视口剔除：无限平移下只画看得见的笔，绘制量与内容总量无关。
     if (strokeVisible(stroke)) paintStroke(stroke);
@@ -608,7 +631,9 @@ function beginStroke() {
   active = {
     type: effectiveTool() === "eraser" ? "eraser" : "pen",
     color: penColor,
-    width: effectiveTool() === "eraser" ? eraserWidth : penWidth,
+    // 用户设定的笔宽/橡皮宽是**屏幕 px**；笔画存世界坐标 ⇒ 要除缩放，
+    // 绘制时 ctx 再乘回去，缩放后视觉粗细与设定值/指示器保持一致。
+    width: (effectiveTool() === "eraser" ? eraserWidth : penWidth) / viewScale,
     points: [],
   };
   // 真正动手了 ⇒ 工具栏上方的色板 / 清屏滑块该收起来（详见 notifyPanelsCollapse）
@@ -901,12 +926,18 @@ canvas.addEventListener("pointerdown", (e) => {
   //    指针几乎不会移出，捕获本身价值不大，去掉更稳。
   e.preventDefault();
 
-  // ── 无限平移：抓手 / 多指手势优先于「选择」、书写、手掌判定 ──
-  // 黑板无边模式下 2~3 指一律解释为平移（本轮不做缩放，所以 2 指 3 指行为一致）。
-  // 这同时是 PLAN §M2 说的「点数判橡皮与手势打架」的拆法：只在这两种模式下让位，
-  // 设置页 UI 与全局判定一律不动 ⇒ 普通透明批注层的手掌橡皮照旧。
-  if (panEnabled()) {
+  // ── 无限平移：手掌判定**优先于**抓手 / 多指手势（11-23 bugfix）──
+  // 🔴 上一版这里 n>=2 一律抢进平移，把 isPalm()/enterPalmEraser() 整条掐死 ⇒
+  //    「更新后彻底无法触发大橡皮」。contacts 模式要 ≥5 指才判手掌，2/3 指平移不会
+  //    误判；面积模式靠绝对面积区分手指/手掌。所以先判手掌、再分流手势，两者共存。
+  //    只在「黑板 + 无边」生效；普通透明批注层完全走原链路。
+  if (panEnabled() && !eraserGesture) {
     const n = activePointers.size;
+    if (n >= 2 && isPalm()) {
+      if (panGesture) panGesture = null;   // 平移中途升级成手掌 ⇒ 收回平移会话
+      enterPalmEraser();
+      return;
+    }
     if (panGesture) return;                 // 手势中新增触点：只记账，不改基准
     if (panToolOn || n >= 2) {
       // 双指落下 ⇒ 撤销正在写的这一笔（PLAN 待拍板 #2 已确认：希沃口径），不进 strokes
@@ -914,7 +945,11 @@ canvas.addEventListener("pointerdown", (e) => {
       const pts = [...activePointers.values()];
       const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
       const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-      panGesture = { cx, cy, panX, panY };
+      panGesture = {
+        cx, cy, panX, panY, scale: viewScale,
+        // 两指初始间距：缩放的基准；抓手单指 / 3 指为 0 ⇒ 只平移不缩放。
+        dist: pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0,
+      };
       hideEraserCursor();
       return;
     }
@@ -1001,8 +1036,8 @@ canvas.addEventListener("pointermove", (e) => {
     }
   };
 
-  // 平移会话：按「所有触点的平均位移」移动视口原点。手指向右 ⇒ 内容跟着向右，
-  // 即视口原点左移。世界没有边界，pan 不夹任何范围。
+  // 平移 / 缩放会话：按「所有触点中点位移」移动视口原点；两指时另按间距比缩放。
+  // 手指向右 ⇒ 内容跟着向右 ⇒ 视口原点左移。世界没有边界，pan 不夹范围。
   if (panGesture) {
     if (samples) samples.forEach(applyMove); else applyMove(e);
     updateHudTouch();
@@ -1010,7 +1045,22 @@ canvas.addEventListener("pointermove", (e) => {
     if (pts.length) {
       const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
       const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-      setPan(panGesture.panX - (cx - panGesture.cx), panGesture.panY - (cy - panGesture.cy));
+      if (pts.length === 2 && panGesture.dist > 0 && !panToolOn) {
+        // 两指：间距比 = 缩放倍率；锚点 = 两指中点（该点在屏幕上的位置不动）。
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const target = clamp(panGesture.scale * (dist / panGesture.dist), VIEW_SCALE_MIN, VIEW_SCALE_MAX);
+        // 中点对应的世界坐标 = 起点 pan + 起点中点 / 起点 scale；反过来求新 pan。
+        const midWx = panGesture.panX + panGesture.cx / panGesture.scale;
+        const midWy = panGesture.panY + panGesture.cy / panGesture.scale;
+        setView(midWx - cx / target, midWy - cy / target, target);
+      } else {
+        // 3 指 / 抓手单指：只平移，位移要除当前缩放才是世界坐标位移。
+        setView(
+          panGesture.panX - (cx - panGesture.cx) / viewScale,
+          panGesture.panY - (cy - panGesture.cy) / viewScale,
+          viewScale
+        );
+      }
     }
     return;
   }
@@ -1060,10 +1110,15 @@ function endPointer(e) {
   if (panGesture) {
     if (!panToolOn && activePointers.size >= 2) {
       const pts = [...activePointers.values()];
+      // 抬掉一根手指 ⇒ 重设基准（中点 / pan / scale / 两指间距），
+      // 否则 3 指→2 指时中点会跳、或 2 指缩放会突然弹回旧倍率。
       panGesture.cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
       panGesture.cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
       panGesture.panX = panX;
       panGesture.panY = panY;
+      panGesture.scale = viewScale;
+      panGesture.dist = pts.length === 2
+        ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
     } else {
       panGesture = null;
     }
@@ -1393,8 +1448,8 @@ listen("request-save", async () => {
     // points / width，多余字段被忽略 ⇒ 仍是纯数组、零 Rust 改动；旧草稿没这个
     // 字段就按 pan=0 解释，天然兼容。导出时才挂，运行时 strokes 保持干净。
     const exported = strokes.map((s) => ({ ...s }));
-    if (exported.length && (panX || panY)) {
-      exported[0] = { ...exported[0], __view: { panX, panY } };
+    if (exported.length && (panX || panY || viewScale !== 1)) {
+      exported[0] = { ...exported[0], __view: { panX, panY, scale: viewScale } };
     }
     const json = JSON.stringify(exported);
     const path = await invoke("save_draft", { data: json });
@@ -1453,9 +1508,10 @@ listen("request-load", async (event) => {
     // 有 __view ⇒ 恢复保存时的视口原点，世界坐标原样保留；
     // 旧草稿无 __view ⇒ pan 归零，按旧版屏幕坐标系解释（兼容 11-21 之前的草稿）。
     const view = parsed.length && parsed[0] && parsed[0].__view ? parsed[0].__view : null;
-    setPan(
+    setView(
       view && typeof view.panX === "number" ? view.panX : 0,
-      view && typeof view.panY === "number" ? view.panY : 0
+      view && typeof view.panY === "number" ? view.panY : 0,
+      view && typeof view.scale === "number" ? view.scale : 1
     );
     strokes = parsed;
     redoStack = [];
@@ -2077,8 +2133,12 @@ let bbPrevThrough = true;
  */
 function syncBbWorld(item) {
   if (!item || !item.el) return;
-  item.wx = (parseFloat(item.el.style.left) || 0) + panX;
-  item.wy = (parseFloat(item.el.style.top) || 0) + panY;
+  // DOM left/top 是屏幕 px；世界坐标要除缩放再补视口原点。
+  item.wx = (parseFloat(item.el.style.left) || 0) / viewScale + panX;
+  item.wy = (parseFloat(item.el.style.top) || 0) / viewScale + panY;
+  // 固有尺寸也存世界单位（DOM 的 offsetWidth 会随缩放变化，不能当固有尺寸）。
+  item.iw = (item.el.offsetWidth || 0) / viewScale;
+  item.ih = (item.el.offsetHeight || 0) / viewScale;
 }
 
 /** 图片落回黑板内部（越界夹回），保证永远拖不出屏幕。
@@ -2492,8 +2552,8 @@ async function enterBlackboard() {
   bbBg.style.background = bbBgColor;
   bbBg.style.display = "block";
   bbLayer.style.display = "block";
-  // 每进一次黑板都从世界原点开始（pan 不跨会话保留；草稿要恢复视口自己带 __view）。
-  setPan(0, 0);
+  // 每进一次黑板都从世界原点 + 1:1 开始（pan/scale 不跨会话保留；草稿要恢复视口自己带 __view）。
+  setView(0, 0, 1);
   // 整条通栏一次性显隐：左右两个容器用 .on 切 flex，按钮自身不再单独设 display
   // （基类是 inline-flex，写 "block" 会把图标 + 文字的居中一并废掉）。
   setBbBarVisible(true);
@@ -2542,8 +2602,8 @@ async function exitBlackboard() {
   clearStack = [];
   active = null;
   hideEraserCursor();
-  // 退出即回到单屏世界：pan / 平移会话 / 抓手全部复位（内容已清空，不用 bake）。
-  setPan(0, 0);
+  // 退出即回到单屏世界：pan / scale / 平移会话 / 抓手全部复位（内容已清空，不用 bake）。
+  setView(0, 0, 1);
   panGesture = null;
   panToolOn = false;
   if (bbPanBtn) {
@@ -2605,7 +2665,7 @@ function compositeBlackboard(withImages = true) {
   tctx.fillRect(0, 0, tmp.width, tmp.height);
   if (withImages) {
     for (const it of bbImages) {
-      const w = it.el.offsetWidth, h = it.el.offsetHeight;
+      const w = it.iw || it.el.offsetWidth, h = it.ih || it.el.offsetHeight;
       if (w < 1 || h < 1) continue;
       tctx.drawImage(it.el, ((it.wx || 0) - ox) * dpr, ((it.wy || 0) - oy) * dpr, w * dpr, h * dpr);
     }
