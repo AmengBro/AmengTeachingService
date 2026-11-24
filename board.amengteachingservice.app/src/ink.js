@@ -762,6 +762,26 @@ function noteAreaMiss(r) {
 }
 
 /**
+ * 黑板 / 展台模式强制用「面积 / 散布」信号判手掌，**屏蔽点数判**（PLAN §M2，11-25 落地）。
+ *
+ * 🔴 为什么非做不可（大橡皮"更新后用不了"的真凶）：
+ *   希沃红外一体机经 WebView2 **常把整只手掌识别成单个大触点**（10-11 教室机实测），
+ *   而 `contacts` 判据要 ≥5 个有效触点 ⇒ 单点手掌必然判不出来 ⇒ 大橡皮彻底失效。
+ *   11-23 只把「手掌判定」挪到手势分流之前，但判定本身仍走 `palmDetectMode`（默认 contacts）
+ *   ⇒ 顺序对了、判据还是错的，现场表现一点没变。
+ *
+ *   改走 area 信号后：单点大框走 `bigSingle`（60×80 即达标），屏幕不报接触框时走
+ *   「触点散布代理」（手掌挤在一起 156px < 190px 门槛）；而 2/3 指平移的触点
+ *   既不密集（321/206px）也不够大 ⇒ 不会被误判成手掌，平移照旧。
+ *   单测依据：verify_palm_judge.mjs §5 / §8（40/40）。
+ *
+ *   作用域**仅限黑板/展台**：普通透明批注层完全尊重用户在设置里的选择，不偷改全局。
+ */
+function palmJudgeMode() {
+  return blackboard ? "area" : palmDetectMode;
+}
+
+/**
  * 当前触点集合是否构成「手掌」。
  *
  * 判定**本身**在 eraser-geom.js 的 `judgePalm()`（纯函数，脱离真机可单测）：
@@ -770,9 +790,10 @@ function noteAreaMiss(r) {
  */
 function isPalm() {
   const contacts = [...activePointers.values()];
+  const judgeMode = palmJudgeMode();
   const r = judgePalm(contacts, {
     minTouchSize,
-    mode: palmDetectMode,
+    mode: judgeMode,
     bothMode,
     palmMinContacts,
     palmSizeScale,
@@ -781,7 +802,7 @@ function isPalm() {
   // 「最小触点尺寸」把触点全滤空 → 兜底已生效，记一条（带实测值，直接告诉现场该调到多少）
   if (r.fellBack) noteMinTouchFallback(contacts, r.maxEdge);
 
-  if (palmDetectMode === "area") {
+  if (judgeMode === "area") {
     if (!r.hasRealArea) {
       // 🔴 2026-10-11：屏幕不报接触框时**不再退回几何判定**，改走「触点密度代理」
       //    （见 eraser-geom.js 的 spreadProxyOf）。退回几何是错的 —— 那一等于把
@@ -850,7 +871,7 @@ function enterPalmEraser() {
     const bb = palmBoundingBox();
     invoke("js_log", {
       msg:
-        `掌擦标定 方式=${palmDetectMode}${palmDetectMode === "both" ? "/" + bothMode : ""} 触点=${activePointers.size}` +
+        `掌擦标定 方式=${palmJudgeMode()}${palmJudgeMode() === "both" ? "/" + bothMode : ""}${blackboard && palmJudgeMode() !== palmDetectMode ? "(黑板强制面积判)" : ""} 触点=${activePointers.size}` +
         ` 包围盒面积=${bb ? Math.round(bb.area) : "-"}` +
         ` 接触面积=${Math.round(palmContactArea())}` +
         ` 最小触点=${minTouchSize} 有效触点=${[...activePointers.values()].filter(touchValid).length}` +

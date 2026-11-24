@@ -411,6 +411,17 @@ t("H10 普通透明批注层完全不受影响（所有新逻辑都在 panEnable
   !/function toWorldX\(x\) \{ return x \/ viewScale \+ panX; \}[\s\S]{0,60}?blackboard = false/.test(js)
   && /function panEnabled\(\) \{\s*return blackboard && borderlessBlackboard;\s*\}/.test(js));
 
+console.log("== I. 11-25 大橡皮真凶：黑板模式屏蔽「点数判」 ==");
+t("I1  🔴 黑板强制面积判（单点大框/散布代理可触发），普通层尊重用户设置",
+  /function palmJudgeMode\(\) \{\s*return blackboard \? "area" : palmDetectMode;\s*\}/.test(js)
+  && /const judgeMode = palmJudgeMode\(\);[\s\S]{0,180}?mode: judgeMode,/.test(js));
+t("I2  诊断日志报真实判据（标定行 + 面积提示分支都用 judgeMode，不再说谎）",
+  /if \(judgeMode === "area"\)/.test(js)
+  && /掌擦标定 方式=\$\{palmJudgeMode\(\)\}/.test(js));
+t("I3  作用域仅限黑板：全局 palmDetectMode / 设置页 contacts 未被偷改",
+  !/function setBorderlessBlackboard[\s\S]{0,600}?palmDetectMode\s*=/.test(js)
+  && /if \(s\.eraserDetect === "contacts" \|\| s\.eraserDetect === "area" \|\| s\.eraserDetect === "both"\)/.test(js));
+
 console.log("== D. 语法 ==");
 let syntaxOk = true, syntaxErr = "";
 try {
