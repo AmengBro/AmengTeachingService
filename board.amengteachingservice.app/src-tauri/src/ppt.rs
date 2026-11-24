@@ -1726,6 +1726,10 @@ pub fn start_watch(app: tauri::AppHandle) {
                         state.class_name,
                         state.total
                     );
+                    // 🔴 11-25 决策：放映一律默认隐藏工具栏（连悬浮球一起藏），
+                    // 只留翻页器侧边栏；要批注时点侧边栏「内部批注器」按钮唤出。
+                    // 走和按钮同一个总闸（ppt_set_annotator），保证状态与显隐一致。
+                    let _ = crate::set_annotator_for_show(&app, false);
                     // 进入放映：弹出左右翻页小窗（独立窗口，永远可点、不抢焦点）
                     if let Err(e) = crate::set_ppt_pager_blocking(&app, true) {
                         log::error!("[PPT] 翻页小窗创建失败：{e}");
@@ -1735,6 +1739,9 @@ pub fn start_watch(app: tauri::AppHandle) {
                     let _ = app.emit("ppt-wait-done", serde_json::json!({}));
                 } else if !state.active && was_active {
                     log::info!("[PPT] 退出放映态");
+                    // 🔴 退出放映恢复批注层与悬浮球（否则下次正常批注时 ink/dock 还是藏的）。
+                    // 默认回到「内部批注器」，与进程启动默认值一致。
+                    let _ = crate::set_annotator_for_show(&app, true);
                     // 退出放映：收起翻页小窗
                     if let Err(e) = crate::set_ppt_pager_blocking(&app, false) {
                         log::error!("[PPT] 翻页小窗收起失败：{e}");

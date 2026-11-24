@@ -3921,31 +3921,44 @@ fn ppt_get_annotator() -> bool {
 }
 
 /// 设置「本次放映使用内置批注器」，并**立即生效**（显隐 ink + dock）。
+///
+/// 2026-11-25 改成**唯一总闸**（A萌菌决策）：放映态工具栏一律默认隐藏，
+/// 只有点侧边栏「内部批注器」按钮才唤出悬浮球。所以：
+///   · enable=false（放映默认）⇒ ink + dock **都藏**（连悬浮球都不留，只留翻页器侧边栏）；
+///   · enable=true（点了内部批注器）⇒ ink + dock **都显示**（悬浮球出来，可批注）。
+/// 按钮自身在前端随 `ppt-annotator-changed` 消失，本次放映内不再切回外部。
 #[tauri::command]
 fn ppt_set_annotator(app: tauri::AppHandle, enable: bool) -> Result<bool, String> {
+    set_annotator_for_show(&app, enable)
+}
+
+/// 真正的实现，供 command 与 ppt.rs 放映边沿共用。
+/// 🔴 不能把 `pub(crate)` 直接加在 `#[tauri::command]` 函数上：Tauri 宏会因此把
+///    生成的 `__cmd__*` 符号重复导入（E0255），所以拆成这个普通函数供跨模块调用。
+pub(crate) fn set_annotator_for_show(app: &tauri::AppHandle, enable: bool) -> Result<bool, String> {
     PPT_ANNOTATOR.store(enable, std::sync::atomic::Ordering::SeqCst);
-    apply_annotator_visibility(&app, enable);
+    apply_annotator_visibility(app, enable);
+    // 后端统一广播，左右两个翻页窗都能同步按钮显隐（原来只在前端 emit，另一侧收不到）。
+    let _ = app.emit("ppt-annotator-changed", serde_json::json!({ "on": enable }));
     log::info!("[PPT] 本次放映使用内置批注器 = {enable}");
     Ok(enable)
 }
 
-/// 按「本次放映使用内置批注器」同步 ink / dock 的显隐。
+/// 按「本次放映使用内置批注器」同步 ink / dock 的显隐（唯一决策点）。
 ///
-/// ⚠️ 只动 **dock**（工具栏）与 **ink**（批注层）两个窗口：
-///   · 内置批注器关闭 ⇒ 两者都藏（让位给希沃课堂助手）；
-///   · 内置批注器开启 ⇒ ink 必须显示（它是批注层本体）；dock 的显隐仍交给
-///     前端的 `ppt-hide-toolbar`（那是「默认显隐」那层逻辑），**这里不越权改**。
+/// ⚠️ 只动 **dock**（工具栏 + 悬浮球）与 **ink**（批注层）两个窗口：
+///   · 内置批注器关闭 ⇒ 两者都藏（让位给希沃课堂助手，也满足「放映默认隐藏工具栏」）；
+///   · 内置批注器开启 ⇒ 两者都显示（悬浮球出来，用户可批注）。
+/// 不再把 dock 显隐甩给前端 CSS —— 那套 `ppt-hide-toolbar` 是旧的「默认显隐」层，
+/// 与批注器总闸并存会造成「开关混乱」（用户 11-25 反馈），这里收敛成一处。
 fn apply_annotator_visibility(app: &tauri::AppHandle, enable: bool) {
-    if let Some(ink) = app.get_webview_window("ink") {
-        if enable {
-            let _ = ink.show();
-        } else {
-            let _ = ink.hide();
-        }
-    }
-    if !enable {
-        if let Some(dock) = app.get_webview_window("dock") {
-            let _ = dock.hide();
+    for label in ["ink", "dock"] {
+        if let Some(w) = app.get_webview_window(label) {
+            if enable {
+                let _ = w.show();
+            } else {
+                let _ = w.hide();
+            }
         }
     }
 }

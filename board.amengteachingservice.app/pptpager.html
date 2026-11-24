@@ -213,6 +213,8 @@
       user-select: none;
     }
     #gAnnotRow:active { background: var(--fill-active, var(--fill-hover)); }
+    /* 单向按钮：点了启用内置批注器后整个消失，本次放映不再出现（11-25 决策）。 */
+    #gAnnotRow.gone { display: none; }
     #gAnnotRow svg { width: 15px; height: 15px; color: var(--fg-secondary); }
     #gAnnotRow.on svg { color: var(--accent, #1D9E75); }
     #gAnnotLbl {
@@ -370,12 +372,11 @@
           <div class="gProgBar"><i id="gProgFill"></i></div>
           <div class="gProgTxt">已就绪 <b id="gProgNum">0</b> / <span id="gProgTot">?</span></div>
         </div>
-        <!-- 🔴 「本次放映使用内置批注器」开关（2026-10-25 修 U5）。
-             给**希沃课堂助手**兜底：有些学校装了希沃，它自己带批注层，
-             这时 AmengBoard 的内置批注层就该让位（否则两套批注叠在一起）。
-             只对**本次放映**生效，不改全局设置。
-             开着（默认）= 用内置批注器；关掉 = 让位给希沃。 -->
-        <div id="gAnnotRow" title="本次放映使用内置批注器（关掉则让位给希沃课堂助手等外部批注工具）">
+        <!-- 🔴 「内部批注器」单向按钮（2026-11-25 按 A萌菌决策重做）。
+             放映一律默认隐藏工具栏（连悬浮球一起藏），只留这条侧边栏 + 翻页按钮；
+             想用 AmengBoard 自带批注时点一下 ⇒ ink + 悬浮球出来，按钮自身消失。
+             本次放映内不再提供切回外部的入口，退出放映由后端恢复默认。 -->
+        <div id="gAnnotRow" title="启用内部批注器（点击后显示悬浮球，按钮会消失；本次放映有效）">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
                stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 19l7-7 3 3-7 7-3-3z" />
@@ -383,7 +384,7 @@
             <path d="M2 2l7.586 7.586" />
             <circle cx="11" cy="11" r="2" />
           </svg>
-          <span id="gAnnotLbl">内置<br />批注器</span>
+          <span id="gAnnotLbl">内部<br />批注器</span>
         </div>
         <!-- 🔴 这一组推到底部：退出 + 收起是"操作"，进度是"状态"，
              状态在上、操作在下才符合直觉（也符合用户给的设计图）。 -->

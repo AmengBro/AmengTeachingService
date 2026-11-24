@@ -147,23 +147,26 @@ next.addEventListener("click", () => {
   emit("ppt-next").catch(() => {});
 });
 
-// ── 「本次放映使用内置批注器」开关（2026-10-25 修 U5）────────────────
+// ── 「内部批注器」按钮（2026-11-25 按 A萌菌决策重做）────────────────
 //
-// 🔴 **给希沃课堂助手兜底**：有些学校装了希沃，它自己带一套批注层，
-//   这时 AmengBoard 的内置批注层（ink + dock）就该让位 —— 否则两套批注叠在一起。
-//   开关放在「点页切换」里 ⇒ **只对本次放映生效**，不动全局设置。
+// 🔴 旧版是个来回切换的开关，标签在「内置批注器 / 外部批注器」之间变，
+//    和设置里的「PPT 放映时默认隐藏工具栏」两个概念叠在一起 ⇒ 用户反馈「开关混乱」。
 //
-// 🔴 **与设置项「PPT 内工具栏隐藏」的关系**（用户原话：它应作为「默认显隐」选项，
-//   而不是「是否显隐」）：设置里的值降级为**默认值**；本次放映里，
-//   「内置批注器」是**总闸** —— 关掉它 ⇒ ink + dock 整体让位；开着它 ⇒
-//   再按设置里的默认显隐决定工具栏出不显示。两个概念不再混成一个开关。
-let annotOn = true;
+// 新版收敛成**单向按钮**：
+//   · 放映默认 = 外部批注器（工具栏 + 悬浮球全藏，只留翻页器侧边栏）⇒ 按钮显示；
+//   · 点一下 ⇒ 启用内置批注器（ink + dock 显示、悬浮球出来）⇒ **按钮自身消失**；
+//   · 本次放映内不再切回外部（不想再给一个反向入口），退出放映由后端恢复默认值，
+//     下次放映按钮重新出现。
+//
+// 状态真源在后端 `PPT_ANNOTATOR`，两侧翻页窗都监听 `ppt-annotator-changed` 同步。
+let annotOn = false; // 放映默认 = 外部批注器（按钮可见）
 
 function renderAnnot() {
   if (!gAnnotRow) return;
+  // 已启用内置 ⇒ 按钮整个藏起来；没启用 ⇒ 显示「内部批注器」按钮。
+  gAnnotRow.classList.toggle("gone", annotOn);
+  gAnnotRow.setAttribute("aria-hidden", String(annotOn));
   gAnnotRow.classList.toggle("on", annotOn);
-  const lbl = document.getElementById("gAnnotLbl");
-  if (lbl) lbl.innerHTML = annotOn ? "内置<br />批注器" : "外部<br />批注器";
 }
 
 async function loadAnnotState() {
@@ -176,17 +179,25 @@ async function loadAnnotState() {
 }
 
 if (gAnnotRow) {
+  // 单向：只有「启用内置批注器」一个动作，点了不会反向切回外部。
   gAnnotRow.addEventListener("click", async () => {
-    const next = !annotOn;
+    if (annotOn) return;
     try {
-      // Rust 侧会立刻同步 ink / dock 的显隐
-      annotOn = (await invoke("ppt_set_annotator", { enable: next })) !== false;
+      // Rust 侧同步 ink + dock 显隐，并广播 ppt-annotator-changed（含另一侧翻页窗）
+      annotOn = (await invoke("ppt_set_annotator", { enable: true })) !== false;
       renderAnnot();
-      // 让另一侧的翻页小窗同步（同一个后端状态，它打开时自己读）
-      emit("ppt-annotator-changed", { on: annotOn }).catch(() => {});
     } catch (err) {
-      console.error("[pptpager] 设置内置批注器失败", err);
+      console.error("[pptpager] 启用内置批注器失败", err);
     }
+  });
+  // 后端是唯一真源：进入放映会置 false、退出会置 true、点按钮会置 true，
+  // 三条路径都通过这条事件同步到本窗（原来只有前端 emit、后端不广播 ⇒ 另一侧收不到）。
+  listen("ppt-annotator-changed", (event) => {
+    const on = event && event.payload && typeof event.payload.on === "boolean"
+      ? event.payload.on
+      : false;
+    annotOn = on;
+    renderAnnot();
   });
   loadAnnotState();
 }

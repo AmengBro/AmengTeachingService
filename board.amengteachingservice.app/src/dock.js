@@ -108,9 +108,16 @@ listen("blackboard-state", (event) => {
   syncExitOrb();
 });
 
-/** PPT 放映时是否隐藏主工具栏（含悬浮球） */
+/** 本次放映是否启用了内置批注器（后端 PPT_ANNOTATOR 是唯一真源）。
+ *  放映默认 false ⇒ 工具栏/悬浮球藏；点侧边栏按钮置 true ⇒ 球出来。 */
+let pptAnnotOn = false;
+
+/** PPT 放映时是否隐藏主工具栏（含悬浮球）。
+ *  🔴 2026-11-25 改成跟随后端批注器总闸，不再看设置里的 pptHideToolbar：
+ *  放映一律默认隐藏（窗口也被后端 hide），只有点了「内部批注器」才让 #dock 可见。
+ *  否则会出现「后端 show 了窗口、CSS class 还藏着 #dock ⇒ 球出不来」的自相矛盾。 */
 function applyPptBar() {
-  stack.classList.toggle("ppt-hide-toolbar", pptActive && settings.pptHideToolbar === true);
+  stack.classList.toggle("ppt-hide-toolbar", pptActive && !pptAnnotOn);
   // 「退出放映」按钮的显隐也收敛在这里 —— 与 ppt-hide-toolbar 同源，
   // 因为两者都是"仅放映态"的可见性，放一起就不会出现
   // 「工具栏藏了但退出按钮还杵着」这类自相矛盾的状态。
@@ -118,6 +125,16 @@ function applyPptBar() {
   // 所以这个按钮**也会跟着一起消失** —— 那正是「翻页小窗里还有一枚」的意义。
   pptExit.classList.toggle("on", pptActive);
 }
+
+// 后端在「进放映 / 退出放映 / 点内部批注器」三条路径都会广播，这里统一同步。
+listen("ppt-annotator-changed", (event) => {
+  const on = event && event.payload && typeof event.payload.on === "boolean"
+    ? event.payload.on
+    : false;
+  if (on === pptAnnotOn) return;
+  pptAnnotOn = on;
+  applyPptBar();
+});
 
 /** PPT 放映时的置底策略（三态）：true=强制置底 false=强制悬浮 null=继承当前设置不干预 */
 function pptBottomWish() {
