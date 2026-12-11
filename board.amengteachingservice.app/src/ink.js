@@ -12,6 +12,12 @@ import {
   pickContacts,
   touchValidOf,
 } from "./eraser-geom.js";
+// 无边黑板：多指平移/缩放互斥（12-11）。判定与变换都是纯函数，脱机可单测。
+import {
+  decideGestureKind,
+  initialGestureKind,
+  panZoomNextView,
+} from "./gesture-lock.js";
 
 const canvas = document.getElementById("ink");
 const ctx = canvas.getContext("2d");
@@ -62,7 +68,11 @@ const VIEW_SCALE_MIN = 0.25;
 const VIEW_SCALE_MAX = 4;
 /** 抓手工具（单指拖动画布）是否选中；只在无边模式下可见。 */
 let panToolOn = false;
-/** 平移会话：{cx,cy,panX,panY} = 触点中点 + 手势起点的 pan。 */
+/**
+ * 平移 / 缩放会话。{cx,cy,panX,panY,scale,dist} 是**即时基准**（手指增减时重设）；
+ * {kind,startCx,startCy,startDist} 是**开局判定**：kind 一旦锁定本次手势不再改。
+ *   kind = null 观察中（画面冻结） | "pan" 只平移 | "zoom" 只缩放。
+ */
 let panGesture = null;
 /** 笔画包围盒缓存。用 WeakMap 而非挂在 stroke 上：不进草稿、不污染数据结构。 */
 const strokeBoxes = new WeakMap();
@@ -966,11 +976,16 @@ canvas.addEventListener("pointerdown", (e) => {
       const pts = [...activePointers.values()];
       const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
       const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+      // 两指初始间距：缩放的基准；抓手单指 / 3 指为 0 ⇒ 只平移不缩放。
+      const dist = pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
       panGesture = {
-        cx, cy, panX, panY, scale: viewScale,
-        // 两指初始间距：缩放的基准；抓手单指 / 3 指为 0 ⇒ 只平移不缩放。
-        dist: pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0,
+        cx, cy, panX, panY, scale: viewScale, dist,
+        // 🆕 12-11 手势互斥：开局判定基准固定不变（手指增减只重设上面的即时基准）。
+        startCx: cx, startCy: cy, startDist: dist,
+        // 真两指 ⇒ null 观察前几帧；抓手 / 3 指 / 无间距 ⇒ 只能平移，直接锁 pan。
+        kind: initialGestureKind({ panToolOn, count: pts.length, dist }),
       };
+      console.log(`[手势] 开局 kind=${panGesture.kind ?? "观察中"} 触点=${pts.length} 间距=${dist.toFixed(1)}`);
       hideEraserCursor();
       return;
     }
@@ -1057,7 +1072,7 @@ canvas.addEventListener("pointermove", (e) => {
     }
   };
 
-  // 平移 / 缩放会话：按「所有触点中点位移」移动视口原点；两指时另按间距比缩放。
+  // 平移 / 缩放会话（12-11 互斥）：开局动作幅度锁定哪一种，本次手势另一种永久失效。
   // 手指向右 ⇒ 内容跟着向右 ⇒ 视口原点左移。世界没有边界，pan 不夹范围。
   if (panGesture) {
     if (samples) samples.forEach(applyMove); else applyMove(e);
@@ -1066,22 +1081,33 @@ canvas.addEventListener("pointermove", (e) => {
     if (pts.length) {
       const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
       const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-      if (pts.length === 2 && panGesture.dist > 0 && !panToolOn) {
-        // 两指：间距比 = 缩放倍率；锚点 = 两指中点（该点在屏幕上的位置不动）。
-        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        const target = clamp(panGesture.scale * (dist / panGesture.dist), VIEW_SCALE_MIN, VIEW_SCALE_MAX);
-        // 中点对应的世界坐标 = 起点 pan + 起点中点 / 起点 scale；反过来求新 pan。
-        const midWx = panGesture.panX + panGesture.cx / panGesture.scale;
-        const midWy = panGesture.panY + panGesture.cy / panGesture.scale;
-        setView(midWx - cx / target, midWy - cy / target, target);
-      } else {
-        // 3 指 / 抓手单指：只平移，位移要除当前缩放才是世界坐标位移。
-        setView(
-          panGesture.panX - (cx - panGesture.cx) / viewScale,
-          panGesture.panY - (cy - panGesture.cy) / viewScale,
-          viewScale
+      const dist = pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+
+      // 观察期触点数变了（加/减到非 2 指，或抓手介入）⇒ 这手势不可能缩放，直接锁平移。
+      if (panGesture.kind === null && (pts.length !== 2 || panToolOn)) panGesture.kind = "pan";
+
+      // 前几帧：比「中点位移」与「间距变化」，谁明显更大就锁谁。判定期间画面冻结，
+      // 锁定那一刻把即时基准同步过来 ⇒ 不会有从冻结位置跳一下的问题。
+      if (panGesture.kind === null && pts.length === 2 && !panToolOn) {
+        const kind = decideGestureKind(
+          { cx: panGesture.startCx, cy: panGesture.startCy, dist: panGesture.startDist },
+          { cx, cy, dist }
         );
+        if (kind) {
+          panGesture.kind = kind;
+          panGesture.cx = cx; panGesture.cy = cy;
+          panGesture.panX = panX; panGesture.panY = panY; panGesture.scale = viewScale;
+          panGesture.dist = dist;
+          console.log(
+            `[手势] 锁定 kind=${kind} 间距=${dist.toFixed(1)}` +
+            (kind === "zoom" ? "（本次平移无效）" : "（本次缩放无效）")
+          );
+        }
       }
+
+      // 未锁定时 next=null ⇒ 不动视口；锁定后只执行那一种变换。
+      const next = panZoomNextView(panGesture, { cx, cy, dist }, viewScale);
+      if (next) setView(next.panX, next.panY, next.scale);
     }
     return;
   }
@@ -1131,15 +1157,20 @@ function endPointer(e) {
   if (panGesture) {
     if (!panToolOn && activePointers.size >= 2) {
       const pts = [...activePointers.values()];
-      // 抬掉一根手指 ⇒ 重设基准（中点 / pan / scale / 两指间距），
+      // 抬掉一根手指 ⇒ 重设**即时**基准（中点 / pan / scale / 两指间距），
       // 否则 3 指→2 指时中点会跳、或 2 指缩放会突然弹回旧倍率。
-      panGesture.cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
-      panGesture.cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-      panGesture.panX = panX;
-      panGesture.panY = panY;
-      panGesture.scale = viewScale;
-      panGesture.dist = pts.length === 2
+      const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+      const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+      const dist = pts.length === 2
         ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+      panGesture.cx = cx; panGesture.cy = cy;
+      panGesture.panX = panX; panGesture.panY = panY; panGesture.scale = viewScale;
+      panGesture.dist = dist;
+      // 🔴 12-11 互斥：kind 一旦锁定就不因增减手指重判（用户要求「一开始判定」）。
+      //    只有还在观察期才把判定基准挪到当前状态，让新触点重新比幅度。
+      if (panGesture.kind === null) {
+        panGesture.startCx = cx; panGesture.startCy = cy; panGesture.startDist = dist;
+      }
     } else {
       panGesture = null;
     }

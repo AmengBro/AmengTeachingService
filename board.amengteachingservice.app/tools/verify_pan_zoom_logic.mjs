@@ -91,8 +91,8 @@ t("普通批注层（panEnabled=false）⇒ 一切照旧",
   dispatch({ panEnabled: false, n: 5, palm: true, panToolOn: false, eraserGesture: null, activePtCount: 0 }).branch === "write");
 
 console.log("== D. 源码与探针同步（防漂移）==");
-t("ink.js 仍含手掌优先分支 + 两指缩放分支",
-  /if \(n >= 2 && isPalm\(\)\)/.test(js) && /pts\.length === 2 && panGesture\.dist > 0/.test(js));
+t("ink.js 仍含手掌优先分支 + 手势互斥判定（12-11 起缩放走 gesture-lock 模块）",
+  /if \(n >= 2 && isPalm\(\)\)/.test(js) && /decideGestureKind\(/.test(js));
 t("ink.js 缩放范围常量与探针镜像一致",
   /const VIEW_SCALE_MIN = 0\.25;/.test(js) && /const VIEW_SCALE_MAX = 4;/.test(js) && MIN === 0.25 && MAX === 4);
 

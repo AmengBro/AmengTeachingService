@@ -338,12 +338,13 @@ t("G10 手势分流排在「选择 / 书写」之前，且手掌判定优先（b
   && /if \(n >= 2 && isPalm\(\)\) [\s\S]{0,180}?enterPalmEraser\(\);/.test(js));
 t("G11 2~3 指进入平移并撤销正在写的这一笔（希沃口径）",
   /if \(panToolOn \|\| n >= 2\)[\s\S]{0,320}?if \(active\) \{ active = null; redraw\(\); \}[\s\S]{0,420}?panGesture = \{/.test(js));
-t("G12 平移按触点中点位移反向移动视口原点，pan 不设上下限",
-  /panGesture\.panX - \(cx - panGesture\.cx\) \/ viewScale/.test(js)
+t("G12 平移按触点中点位移反向移动视口原点，pan 不设上下限（12-11 变换移入 gesture-lock）",
+  /panZoomNextView\(panGesture, \{ cx, cy, dist \}, viewScale\)/.test(js)
+  && /from "\.\/gesture-lock\.js"/.test(js)
   && !/clamp\(.*panX/.test(js));
 t("G13 抬指重设基准（3 指→2 指不跳，scale/dist 同步），抓手抬起即收",
   /panGesture\.scale = viewScale;/.test(js)
-  && /panGesture\.dist = pts\.length === 2/.test(js)
+  && /panGesture\.dist = dist;/.test(js)
   && /\} else \{\s*panGesture = null;/.test(js));
 t("G14 手势只在黑板+无边生效，不改设置页 / 全局手掌判定",
   /function panEnabled\(\) \{\s*return blackboard && borderlessBlackboard;/.test(js)
@@ -391,14 +392,14 @@ t("H4  viewScale 状态 + 0.25x~4x 护栏 + DOM data-zoom 可观测",
   /let viewScale = 1;[\s\S]{0,140}?const VIEW_SCALE_MIN = 0\.25;[\s\S]{0,80}?const VIEW_SCALE_MAX = 4;/.test(js)
   && /viewScale = clamp\(ns, VIEW_SCALE_MIN, VIEW_SCALE_MAX\)/.test(js)
   && /document\.body\.dataset\.zoom = viewScale\.toFixed\(3\)/.test(js));
-t("H5  两指捏合：间距比算目标缩放、锚点=两指中点（该点屏幕位置不动）",
-  /pts\.length === 2 && panGesture\.dist > 0 && !panToolOn/.test(js)
-  && /panGesture\.scale \* \(dist \/ panGesture\.dist\)/.test(js)
-  && /midWx = panGesture\.panX \+ panGesture\.cx \/ panGesture\.scale/.test(js)
-  && /setView\(midWx - cx \/ target, midWy - cy \/ target, target\)/.test(js));
-t("H6  3 指 / 抓手单指只平移不缩放（位移除 scale 换世界单位）",
-  /panGesture\.panX - \(cx - panGesture\.cx\) \/ viewScale/.test(js)
-  && /panGesture\.dist: pts\.length === 2/.test(js) === false);
+t("H5  两指捏合：锁定 zoom 后间距比算缩放、锚点=锁定中点（12-11 改由纯函数实现）",
+  /decideGestureKind\(/.test(js)
+  && /panZoomNextView\(panGesture, \{ cx, cy, dist \}, viewScale\)/.test(js)
+  && /panGesture\.kind = kind;/.test(js)
+  && !/const target = clamp\(panGesture\.scale \* \(dist \/ panGesture\.dist\)/.test(js));
+t("H6  3 指 / 抓手单指只平移不缩放（开局即锁 pan，缩放永久失效）",
+  /kind: initialGestureKind\(\{ panToolOn, count: pts\.length, dist \}\)/.test(js)
+  && /pts\.length !== 2 \|\| panToolOn\)\) panGesture\.kind = "pan"/.test(js));
 t("H7  落笔宽度除 scale（缩放后视觉粗细与设定值/橡皮指示器一致）",
   /width: \(effectiveTool\(\) === "eraser" \? eraserWidth : penWidth\) \/ viewScale/.test(js));
 t("H8  syncBbWorld 存世界固有尺寸 iw/ih，保存包围盒用 iw/ih 不用 offsetWidth",
