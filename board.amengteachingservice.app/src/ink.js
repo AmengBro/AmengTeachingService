@@ -2940,3 +2940,37 @@ window.addEventListener("resize", () => {
     renderBbHandles();
   }
 });
+
+// ── 启动参数 --snapshot（外部程序命令行拉起）────────────────────
+// 启动即抓一帧「当前电脑屏幕」，作为**可移动贴图**进入黑板（不是铺满背景）。
+// 🔴 时序两道保险：
+//   ① 主动查询 get_launch_flags（不靠 emit，避开 WebView 未加载完被丢）；
+//   ② 延迟 350ms 再抓——刚启动时 ink 全屏层 / WDA 排除标志可能还没稳，
+//      过早抓会拍到自己的窗口。capture_screen 内部还会再等 40ms。
+// 抓屏走 excludeInk:true：WDA 把 ink + dock 都排除，拿到纯电脑屏幕帧；
+// 之后 emit screenshot-insert 复用既有链路（enterBlackboard → addBbImage）。
+invoke("get_launch_flags")
+  .then(async (flags) => {
+    if (!flags || !flags.snapshot) return;
+    invoke("js_log", { msg: "[启动] --snapshot：350ms 后抓屏并进入黑板" }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 350));
+    try {
+      // 黑板态抓屏要 peek（让出底屏）+ excludeInk；这里还没进黑板，但 includeInk=false
+      // 同样把 ink/dock 排除，抓到的是桌面 / PPT 原本的样子。
+      const dataUrl = await invoke("capture_screen", { excludeInk: true });
+      if (!dataUrl) throw new Error("抓屏返回空");
+      // 启动默认 dock 广播过 ink-visible=false ⇒ canvas opacity=0。黑板底图/贴图
+      // 在 bbLayer 不受影响，但**笔迹画布**还是透明的；进黑板要能立刻批注，先点亮。
+      canvas.style.opacity = "1";
+      emit("screenshot-insert", { dataUrl }).catch((err) =>
+        invoke("js_log", { msg: `[启动] --snapshot 发图失败：${err}` }).catch(() => {})
+      );
+      invoke("js_log", { msg: `[启动] --snapshot：已发出 screenshot-insert（${dataUrl.length} 字节）` }).catch(() => {});
+    } catch (err) {
+      invoke("js_log", { msg: `[启动] --snapshot 抓屏失败：${err}` }).catch(() => {});
+      showToast("启动截图失败，请手动点「添加新截图」");
+    }
+  })
+  .catch((err) =>
+    invoke("js_log", { msg: `[启动] 查询启动标志失败：${err}` }).catch(() => {})
+  );

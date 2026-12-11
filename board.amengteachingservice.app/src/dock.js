@@ -36,6 +36,11 @@ const draftList = document.getElementById("draftList");
 const draftItems = document.getElementById("draftItems");
 /** 「退出放映」按钮（仅 PPT 放映态显示，见 applyPptBar）。 */
 const pptExit = document.getElementById("pptExit");
+/**
+ * --side 启动模式：dock「更多」按钮被改造成「退出程序」，点击直接退出。
+ * 由文件末尾主动查询 get_launch_flags 设置（不靠 emit，避开 WebView 未加载完被丢的坑）。
+ */
+let sideQuitMode = false;
 // ── PPT 放映态（置底策略 / 隐藏工具栏用）───────────────────────
 // 翻页按钮 UI 已移到批注层 ink（固定屏幕左右下角，不随工具栏动）；
 // dock 只消费 ppt-state 驱动「置底策略」与「隐藏工具栏」。
@@ -161,6 +166,45 @@ function pptBottomWish() {
  */
 let pptStateTimer = null;
 
+/**
+ * 退出 PPT 放映 ⇒ **强制**回到「让路」态：穿透开 + 选择工具 + 墨迹隐藏。
+ *
+ * 🔴 为什么必须"强制"而不是"恢复放映前"（A萌菌 2026-12-02 报障，P0）：
+ *   放映期间用户多半切到笔 / 橡皮写字（非穿透），退出放映后这层全屏批注层
+ *   仍然是实心的 ⇒ 桌面上的每一次点击都被它吃掉，整台电脑像死机，
+ *   必须在悬浮球上点一下才能恢复。退出放映 = 回到"正常用电脑"，
+ *   所以这里统一收敛到「选择 = 穿透（让路）」这个语义。
+ *
+ * 🔴 为什么只靠后端补不行：退出边沿后端会把 ink 从隐藏 `show()` 出来，
+ *   而 tao 的 `show()` 会按自己的 WindowFlags 整体重写 GWL_EXSTYLE、抹掉
+ *   `WS_EX_TRANSPARENT`（详见 lib.rs 的 `INK_CLICK_THROUGH` 注释）。
+ *   后端已按"期望态"补了一刀；这里再下发一次，既修正前端的本地记账
+ *   （clickThrough / current），也保证「工具 / 球样式 / 穿透」三者一致。
+ *
+ * 复用现成的状态量，不另设真源：
+ *   · `current = "select"` —— 「穿透开 = 选择」的不变式（见 applyToolPenetration）；
+ *   · `clickThrough = true` —— 悬浮球的穿透样式；
+ *   · `ink-visible = false` —— 让路时不显示批注（之后选笔会重新显出来）；
+ *   · `panel = null` —— 让路态不该有上方面板杵着。
+ * 先改本地状态再 render、最后才 invoke/emit：即便命令失败，界面也不会停在
+ * 「笔亮着但点不动」这种自相矛盾的状态。
+ */
+function forcePassThroughAfterShow() {
+  current = "select";
+  panel = null;
+  clickThrough = true;
+  render();
+  invoke("set_click_through", { enable: true }).catch((err) => {
+    jsError(`退出放映恢复穿透失败：${err}`);
+  });
+  // ink 侧要跟着切：工具语义、穿透态、墨迹显隐三件事都广播一遍。
+  emit("tool-change", "select").catch(() => {});
+  emit("click-through", true).catch(() => {});
+  emit("ink-visible", false).catch(() => {});
+  // 形态 / 锚点变化后让批注层重新挖洞（见 syncHole 的说明）。
+  syncHole();
+}
+
 listen("ppt-state", (event) => {
   const s = (event && event.payload) || {};
   const active = !!s.active;
@@ -204,6 +248,11 @@ function applyPptState(active) {
       fitToContent(0);
     }
     stack.classList.remove("ppt-hide-toolbar");
+    // 🔴🔴 退出放映必须**自动**开回穿透（A萌菌 2026-12-02 报障，P0）。
+    //    放映期间切到笔 / 橡皮后，批注层是全屏实心的；退出后若什么都不做，
+    //    桌面上的点击全被它吃掉，用户必须点一下悬浮球才能用电脑。
+    //    详见 forcePassThroughAfterShow 的完整说明。
+    forcePassThroughAfterShow();
   }
 
   applyPptBar();
@@ -658,6 +707,11 @@ document.querySelectorAll("[data-tool]").forEach((el) => {
       return;
     }
     if (name === "more") {
+      // --side 模式：这一个按钮已是「退出程序」，点了直接走完整退出（与托盘一致）。
+      if (sideQuitMode) {
+        invoke("quit_app").catch((err) => jsError(`退出失败：${err}`));
+        return;
+      }
       panel = panel === "more" ? null : "more";
       render();
       return;
@@ -1401,6 +1455,31 @@ emit("pen-width", WIDTHS[0]).catch(() => {});
 // 读设置并应用主题（放在最后：要等上面把初始状态广播完，
 // 主题切换只是改 CSS 令牌，晚一点不影响任何行为）
 loadSettings();
+
+// ── 启动参数 --side（外部程序命令行拉起）────────────────────────
+// 主动查询而非等后端 emit：脚本跑到末尾 WebView 已就绪，invoke 一定拿得到。
+// 把「更多」按钮就地改造成「退出程序」——不新增/删除 DOM，避免碰 render 的
+// [data-tool] 循环与底部模式的显示规则；只换图标、文案、data-tool 语义由
+// sideQuitMode 变量接管（见 click handler）。
+const moreBtnEl = document.querySelector('[data-tool="more"]');
+invoke("get_launch_flags").then((flags) => {
+  if (!flags || !flags.side) return;
+  sideQuitMode = true;
+  if (moreBtnEl) {
+    moreBtnEl.title = "退出程序";
+    moreBtnEl.setAttribute("aria-label", "退出程序");
+    const span = moreBtnEl.querySelector("span");
+    if (span) span.textContent = "退出";
+    const svg = moreBtnEl.querySelector("svg");
+    if (svg) {
+      // 电源图标（ lucide power ），与「退出」语义相符，不用 emoji
+      svg.innerHTML =
+        '<path d="M12 2v10" />' +
+        '<path d="M18.4 6.6a9 9 0 1 1-12.8 0" />';
+    }
+  }
+  invoke("js_log", { msg: "[启动] --side：更多按钮已改为退出程序" }).catch(() => {});
+}).catch((err) => jsError(`查询启动标志失败：${err}`));
 
 // 终点标记：能走到这里，说明上面所有绑定都已注册完毕。
 // 日志里若只有「开始执行」而没有这一条，就是中途抛异常了（错误同样在日志里）。

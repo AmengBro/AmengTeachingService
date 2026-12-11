@@ -93,31 +93,79 @@ fn refresh_caption_of(app: tauri::AppHandle, label: String) -> Result<(), String
     }
 }
 
+/// ink 的**穿透期望态**：前端最后一次下发的值（后端记账）。
+///
+/// 🔴 为什么后端也必须记账（2026-12-02「退出 PPT 放映后整台电脑点不动」的根因）：
+/// tao 的窗口标志一旦变化，`WindowState::apply_diff()` 会用**它自己那份
+/// `WindowFlags`** 重新算一遍 `GWL_STYLE / GWL_EXSTYLE` 并**整体写回**
+/// （tao-0.35.3 `platform_impl/windows/window_state.rs` 的 `to_window_styles()`
+/// 与 `apply_diff()`）。我们手工加的 `WS_EX_TRANSPARENT | WS_EX_LAYERED`
+/// 不在它的 flag 集里 ⇒ 被一并抹掉。而 `show()` 必然改变 `VISIBLE` 位
+/// ⇒ 必然触发这次重写。于是：
+///   · 进放映 `hide()`：穿透位被抹掉，但窗口看不见，无影响；
+///   · 退出放映 `show()`：穿透位被抹掉，而窗口**立即可见** ⇒ 全屏批注层
+///     变成实心，桌面上的点击全被它吃掉（用户报的就是「必须点一下悬浮球
+///     才能正常使用电脑」）。
+/// 所以：**任何把 ink 重新 show 出来的路径，都要按这个期望态补回一次**。
+/// 默认 true 与前端启动态一致（dock.js 启动即下发穿透）——万一前端还没跑起来，
+/// 宁可让批注层穿透，也不能让它把整台电脑挡住。
+#[cfg(windows)]
+static INK_CLICK_THROUGH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// 把「穿透期望态」真正落到 ink 窗口上（命令 / 窗口重新显示后的补刀共用）。
+///
+/// `reason` 只进日志：普通命令传空串，保持既有日志格式 `[穿透] enable=...`；
+/// 补刀路径传一句说明，方便与用户操作区分。
+///
+/// 除了 `WS_EX_TRANSPARENT`，每次都要补 `set_no_activate` 与 `strip_caption`：
+/// tao 重写扩展样式时也会丢掉手工加的 `WS_EX_TOOLWINDOW`（不进任务栏 / Alt-Tab），
+/// 并把 `WS_CAPTION` 写回来（见 `win32::strip_caption` 的文档）——这两件事
+/// 与穿透位是**同一次重写**造成的，必须一起修，否则会变成
+/// 「穿透回来了、标题栏又冒出来」。
+#[cfg(windows)]
+fn apply_click_through_to_ink(
+    app: &tauri::AppHandle,
+    enable: bool,
+    reason: &str,
+) -> Result<(), String> {
+    let ink = app
+        .get_webview_window("ink")
+        .ok_or_else(|| "找不到 ink 窗口".to_string())?;
+    let hwnd = ink.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    win32::set_click_through(hwnd, enable);
+    // 切换后重新确认「不抢焦点」没有被破坏
+    win32::set_no_activate(hwnd);
+    // 每次切穿透都强制再剥一次标题栏：切穿透内部会带 SWP_FRAMECHANGED 让系统
+    // 重算框架，运行期可能把标题栏又画出来（「批注模式顶部冒出 AmengBoard Ink
+    // 标题栏」）。进入批注模式恰好就是切穿透，所以这里是最合适的兜底点。
+    win32::strip_caption(hwnd);
+    // 切穿透是本项目里**最常动批注层窗口**的路径（冻结 / 解冻 / 让路都走它），
+    // 历史上这里出过 P0：批注层被顺带抬到工具栏之上，工具栏点不到。
+    // 所以每次切完都重新确立一次层级——代价是一次 SetWindowPos，可忽略。
+    let layer = enforce_dock_layer(app).unwrap_or_else(|| "（无窗口，跳过）".to_string());
+    log::info!(
+        "[穿透] {reason}enable={enable} → ex_style=0x{:08X}；层级已校正：{layer}",
+        win32::ex_style_of(hwnd)
+    );
+    Ok(())
+}
+
+/// ink 被重新显示后，按期望态把穿透补回去（`show()` 会抹掉它，见 `INK_CLICK_THROUGH`）。
+#[cfg(windows)]
+fn reapply_ink_click_through(app: &tauri::AppHandle) {
+    let enable = INK_CLICK_THROUGH.load(std::sync::atomic::Ordering::SeqCst);
+    if let Err(err) = apply_click_through_to_ink(app, enable, "窗口重新显示后补回，") {
+        log::warn!("[穿透] 重新显示后补回失败：{err}");
+    }
+}
+
 /// 两条必须一起加，单独设 TRANSPARENT 系统会忽略。
 #[tauri::command]
 fn set_click_through(app: tauri::AppHandle, enable: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let ink = app
-            .get_webview_window("ink")
-            .ok_or_else(|| "找不到 ink 窗口".to_string())?;
-        let hwnd = ink.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        win32::set_click_through(hwnd, enable);
-        // 切换后重新确认「不抢焦点」没有被破坏
-        win32::set_no_activate(hwnd);
-        // 每次切穿透都强制再剥一次标题栏：切穿透内部会带 SWP_FRAMECHANGED 让系统
-        // 重算框架，运行期可能把标题栏又画出来（「批注模式顶部冒出 AmengBoard Ink
-        // 标题栏」）。进入批注模式恰好就是切穿透，所以这里是最合适的兜底点。
-        win32::strip_caption(hwnd);
-        // 切穿透是本项目里**最常动批注层窗口**的路径（冻结 / 解冻 / 让路都走它），
-        // 历史上这里出过 P0：批注层被顺带抬到工具栏之上，工具栏点不到。
-        // 所以每次切完都重新确立一次层级——代价是一次 SetWindowPos，可忽略。
-        let layer = enforce_dock_layer(&app).unwrap_or_else(|| "（无窗口，跳过）".to_string());
-        log::info!(
-            "[穿透] enable={enable} → ex_style=0x{:08X}；层级已校正：{layer}",
-            win32::ex_style_of(hwnd)
-        );
-        Ok(())
+        INK_CLICK_THROUGH.store(enable, std::sync::atomic::Ordering::SeqCst);
+        apply_click_through_to_ink(&app, enable, "")
     }
     #[cfg(not(windows))]
     {
@@ -661,6 +709,11 @@ fn capture_screen(app: tauri::AppHandle, exclude_ink: Option<bool>) -> Result<St
             if did_hide {
                 if let Some(w) = app.get_webview_window(label) {
                     let _ = w.show();
+                }
+                // 🔴 ink 走的是「hide → show」兜底路径时，show() 会把穿透位抹掉
+                //    （见 INK_CLICK_THROUGH），必须补回；否则截完图批注层变实心。
+                if label == "ink" {
+                    reapply_ink_click_through(&app);
                 }
             } else {
                 win32::include_in_capture(hwnd);
@@ -2297,6 +2350,44 @@ fn js_log(msg: String) {
 fn quit_app(app: tauri::AppHandle) {
     log::info!("[退出] 用户主动退出");
     app.exit(0);
+}
+
+// ── 启动参数（外部程序命令行拉起，12-11）────────────────────────
+//
+// 🔴 为什么前端**主动查询**而不是后端 emit：emit 早于 WebView 加载完会被丢
+//    （项目老坑）。前端脚本跑到末尾时 invoke 一次，一定拿得到。
+// 🔴 `--side` 是**命令行**参数，与翻页器 URL 里的 `?side=left/right` 毫无关系：
+//    前者改 dock「更多」按钮为「退出程序」，后者是翻页小窗认领左右身份。
+#[derive(Debug, Clone, Default)]
+struct LaunchFlags {
+    /// --side：dock「更多」⇒「退出程序」，点击直接退出（作为别的程序的侧挂批注工具时用）
+    side: bool,
+    /// --snapshot：启动后直接抓一帧屏幕，作为**可移动贴图**进入黑板
+    snapshot: bool,
+}
+
+static LAUNCH_FLAGS: std::sync::OnceLock<LaunchFlags> = std::sync::OnceLock::new();
+
+fn launch_flags() -> &'static LaunchFlags {
+    LAUNCH_FLAGS.get_or_init(|| {
+        let mut f = LaunchFlags::default();
+        for a in std::env::args().skip(1) {
+            match a.as_str() {
+                "--side" => f.side = true,
+                "--snapshot" => f.snapshot = true,
+                _ => {}
+            }
+        }
+        log::info!("[启动] 命令行标志 side={} snapshot={}", f.side, f.snapshot);
+        f
+    })
+}
+
+/// 前端主动查询启动参数（避开 emit 早于 WebView 加载完被丢的坑）。
+#[tauri::command]
+fn get_launch_flags() -> serde_json::Value {
+    let f = launch_flags();
+    serde_json::json!({ "side": f.side, "snapshot": f.snapshot })
 }
 
 /// 把工具栏窗口调整到贴合内容的尺寸，并重新贴到右下角。
@@ -3952,14 +4043,39 @@ pub(crate) fn set_annotator_for_show(app: &tauri::AppHandle, enable: bool) -> Re
 /// 不再把 dock 显隐甩给前端 CSS —— 那套 `ppt-hide-toolbar` 是旧的「默认显隐」层，
 /// 与批注器总闸并存会造成「开关混乱」（用户 11-25 反馈），这里收敛成一处。
 fn apply_annotator_visibility(app: &tauri::AppHandle, enable: bool) {
-    for label in ["ink", "dock"] {
-        if let Some(w) = app.get_webview_window(label) {
-            if enable {
-                let _ = w.show();
-            } else {
+    if !enable {
+        for label in ["ink", "dock"] {
+            if let Some(w) = app.get_webview_window(label) {
                 let _ = w.hide();
             }
         }
+        return;
+    }
+
+    // 显示 ink / dock（批注器开启或退出放映）。
+    //
+    // 🔴 **必须把「show 完 + 补穿透」打包丢进主线程顺序执行**（2026-12-02）：
+    //    `w.show()` 在后台线程（ppt.rs 的放映探测线程）调用时，是往主线程
+    //    post 一条消息**异步执行**的（tauri-runtime-wry::send_user_message）。
+    //    show 会把 tao 的 WindowFlags 整体重写成 GWL_EXSTYLE，从而抹掉我们
+    //    手工加的穿透位（见 INK_CLICK_THROUGH 的注释）。如果 show 之后立刻
+    //    补刀，补刀会先落地、随后又被后执行的 show 抹掉 —— 等于白做。
+    //    放进 run_on_main_thread 后：主线程上 show 走同步快路径（tao 的
+    //    ThreadExecutor 在事件循环线程里直接执行），返回时样式已写完，
+    //    紧接着补刀，顺序确定。
+    let handle = app.clone();
+    let posted = app.run_on_main_thread(move || {
+        for label in ["ink", "dock"] {
+            if let Some(w) = handle.get_webview_window(label) {
+                let _ = w.show();
+            }
+        }
+        // dock 是交互窗口、不做穿透，只需要补 ink。
+        #[cfg(windows)]
+        reapply_ink_click_through(&handle);
+    });
+    if let Err(err) = posted {
+        log::warn!("[PPT] 主线程显示 ink/dock 失败：{err}");
     }
 }
 
@@ -4529,6 +4645,8 @@ pub fn run() {
             return;
         }
     }
+    // 启动参数尽早解析一次（OnceLock，之后前端查询拿同一份）；日志先落地。
+    let _ = launch_flags();
     let boot = std::time::Instant::now();
     tauri::Builder::default()
         .plugin(
@@ -4609,7 +4727,8 @@ pub fn run() {
             delete_ai_session,
             write_ai_file,
             js_log,
-            quit_app
+            quit_app,
+            get_launch_flags
         ])
         .setup(move |app| {
             // 跨进程协作：AI（独立进程）靠它请求截图。端点写
@@ -4828,6 +4947,34 @@ pub fn run() {
                                         // 等待小窗是**右上角**锚定，不受"贴底"问题影响，
                                         // 且它没有前端几何逻辑 ⇒ 继续由 Rust 锚。
                                         anchor_pager_wait(&w);
+                                    }
+                                }
+                                // ── 穿透位自愈（2026-12-02）──
+                                // `show()` / `hide()` 等窗口操作会按 tao 自己的
+                                // WindowFlags 整体重写 GWL_EXSTYLE，把手工加的
+                                // WS_EX_TRANSPARENT | WS_EX_LAYERED 抹掉
+                                // （详见 INK_CLICK_THROUGH 的注释）。
+                                // 触发式补刀已覆盖当前所有 show 路径；这里是
+                                // 「最终一致」兜底：窗口上的实际位与后端记账的
+                                // 期望态不一致就补回来 —— 即便将来又有人加了
+                                // 一条 show 路径，也不会再让批注层变成实心。
+                                // 前 4 秒跳过：启动期的穿透自检（1.5s 后跑）会
+                                // 故意来回切这个位，那时候补刀只会污染自检读数。
+                                // 隐藏态也跳过：进放映时 ink 本来就被 hide 了，
+                                // tao 同样会抹掉穿透位，但看不见就没有影响；
+                                // 退出放映的 show() 有触发式补刀负责，不需要看门狗
+                                // 在隐藏期间反复写一个没人看的窗口。
+                                if label == "ink"
+                                    && boot_ticks >= 16
+                                    && w.is_visible().unwrap_or(false)
+                                {
+                                    let want = INK_CLICK_THROUGH
+                                        .load(std::sync::atomic::Ordering::SeqCst);
+                                    if win32::is_click_through(h.0 as isize) != want {
+                                        log::warn!(
+                                            "[穿透看门狗] ink 穿透位与期望态不一致（期望 {want}），按期望态补回"
+                                        );
+                                        reapply_ink_click_through(&handle);
                                     }
                                 }
                                 // ink 在前台时，DWM 可能在**任意一次鼠标交互后**重新合成那条
