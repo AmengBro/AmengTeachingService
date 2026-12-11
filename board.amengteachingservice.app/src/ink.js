@@ -18,6 +18,8 @@ import {
   initialGestureKind,
   panZoomNextView,
 } from "./gesture-lock.js";
+// 笔画归属（12-11）：防第二指坐标串进第一指的笔画 / 提前提交。纯函数可单测。
+import { strokeSamplesFor, shouldCommitStroke } from "./stroke-owner.js";
 
 const canvas = document.getElementById("ink");
 const ctx = canvas.getContext("2d");
@@ -637,8 +639,11 @@ setInterval(() => {
   syncHud();
 }, 400);
 
-function beginStroke() {
+function beginStroke(ownerId = null) {
   active = {
+    // 🔴 12-11 笔画归属：记下起笔手指。普通书写只有该 ID 的样本能进来、
+    //    只有该 ID 抬起才能提交；手掌/右键/合成笔画不传 ID ⇒ null 不拦截。
+    ownerId,
     type: effectiveTool() === "eraser" ? "eraser" : "pen",
     color: penColor,
     // 用户设定的笔宽/橡皮宽是**屏幕 px**；笔画存世界坐标 ⇒ 要除缩放，
@@ -1047,7 +1052,8 @@ canvas.addEventListener("pointerdown", (e) => {
 
   // 第一根手指落笔：先实时出墨（后悔窗口），后续触点会触发手掌判定并回滚
   if (!active) {
-    beginStroke();
+    // 绑定起笔手指：第二指随后落下只进 activePointers（供手掌判定），不再往这一笔里塞点。
+    beginStroke(e.pointerId);
     // 存**世界坐标**：平移后这一笔仍钉在黑板上的同一位置，不会跟着视口跑。
     active.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
     redraw();
@@ -1143,9 +1149,13 @@ canvas.addEventListener("pointermove", (e) => {
   updateHudTouch();
   if (effectiveTool() === "eraser") syncEraserCursor(e.clientX, e.clientY);
   if (!active) return;
-  if (samples) samples.forEach((ce) => active.points.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) }));
-  else active.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
-  redraw();
+  // 🔴 12-11 串笔修复：合并事件**逐样本**按 ownerId 过滤；第二指的抖动点不再
+  //    被 push 进第一指的笔画（renderer 的 lineTo 才会画出的那条飞线）。
+  const owned = strokeSamplesFor(samples, e, active.ownerId);
+  for (const ce of owned) {
+    active.points.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) });
+  }
+  if (owned.length) redraw();
 });
 
 function endPointer(e) {
@@ -1190,11 +1200,15 @@ function endPointer(e) {
     return;
   }
 
-  if (active && active.points.length) {
-    strokes.push(active);
-    redoStack = [];
+  // 🔴 12-11 笔画归属：只有起笔那根手指抬起 / 取消才提交这一笔。
+  //    第二指先抬（含 pointercancel）不得提前结束第一指正在写的笔画。
+  if (active && shouldCommitStroke(e.pointerId, active.ownerId)) {
+    if (active.points.length) {
+      strokes.push(active);
+      redoStack = [];
+    }
+    active = null;
   }
-  active = null;
   // 调试入口保留期内不藏（否则中键一松手圆就没了）
   if (activePointers.size === 0 && performance.now() >= demoHoldUntil) hideEraserCursor();
   redraw();
