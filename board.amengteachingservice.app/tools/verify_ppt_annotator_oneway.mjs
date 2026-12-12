@@ -35,8 +35,15 @@ t("A1  command 拆出 pub(crate) 普通函数（避开 #[tauri::command]+可见�
 t("A2  apply_annotator_visibility 遍历 ink+dock 两个窗口",
   /for label in \["ink", "dock"\]/.test(lib)
   && /let Some\(w\) = app\.get_webview_window\(label\)/.test(lib));
-t("A3  开=show、关=hide（同一个分支，不再有「dock 交给前端」的例外）",
-  /if enable \{\s*let _ = w\.show\(\);\s*\} else \{\s*let _ = w\.hide\(\);/.test(lib));
+// 2026-12-02：apply_annotator_visibility 改成「关闭分支直接 hide；开启分支把
+// show + 补穿透一起丢进 run_on_main_thread」（见 ISSUE-003）。判据不再要求
+// 字面的 if/else，而是两个分支各自仍覆盖 ink + dock，且开关仍是同一个总闸。
+const visFn = (lib.match(/fn apply_annotator_visibility[\s\S]*?\n\}/) || [""])[0];
+t("A3  开=show、关=hide（同一个总闸，不再有「dock 交给前端」的例外）",
+  /if !enable \{[\s\S]{0,400}?w\.hide\(\)/.test(visFn)
+  && /run_on_main_thread\(move \|\| \{[\s\S]{0,600}?for label in \["ink", "dock"\][\s\S]{0,300}?let _ = w\.show\(\);/.test(visFn)
+  && /reapply_ink_click_through\(&handle\)/.test(visFn),
+  `visFn=${visFn.length}B`);
 t("A4  旧的「dock 显隐交给 ppt-hide-toolbar」例外分支已删",
   !/dock 的显隐仍交给/.test(lib));
 

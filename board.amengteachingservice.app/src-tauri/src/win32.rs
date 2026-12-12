@@ -96,6 +96,19 @@ pub fn ex_style_of(raw: isize) -> u32 {
     ex_style(hwnd_of(raw))
 }
 
+/// 当前是否**真正**处于穿透态（`WS_EX_TRANSPARENT` 与 `WS_EX_LAYERED` 都在）。
+///
+/// 两个位缺一不可（只设 TRANSPARENT 系统会忽略，见 `set_click_through` 的文档），
+/// 所以自愈时按「两位都在」判断，避免只补回一半、看着像好了其实还点不动。
+///
+/// 给「穿透位自愈」用：tao 的窗口操作会整体重写 `GWL_EXSTYLE`（见 lib.rs 的
+/// `INK_CLICK_THROUGH`），所以看门狗要能只读地问一句「位还在不在」，
+/// 而不是每轮都无脑重设一遍。
+pub fn is_click_through(raw: isize) -> bool {
+    let style = ex_style(hwnd_of(raw));
+    style & WS_EX_TRANSPARENT.0 != 0 && style & WS_EX_LAYERED.0 != 0
+}
+
 /// 把扩展样式**整体**写回某个快照值。
 ///
 /// 与 `set_no_activate`（只做"或"运算往上加位）的区别：这里是精确还原。
