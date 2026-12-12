@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AmengTeachingService · 侧边栏 UI Demo（WinUI 3）</title>
+<link rel="stylesheet" href="sidebar.css">
+</head>
+<body>
+
+<!-- 手绘 SVG 图标 sprite：currentColor 描边，任意缩放不糊，不用 emoji 当图标 -->
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="ic-chev-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="ic-chev-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="ic-pen" viewBox="0 0 24 24"><path d="M4 20l4.6-1.1L19.5 8a2.1 2.1 0 0 0-3-3L5.6 15.9 4 20z"/><path d="M14.8 6.7l2.6 2.6"/></symbol>
+    <symbol id="ic-eraser" viewBox="0 0 24 24"><path d="M3.5 15.5l8.6-8.6a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L12 19H7.4l-3.9-3.5z"/><path d="M9 19h11"/></symbol>
+    <symbol id="ic-ppt" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8M8 13V9M12 13V7M16 13v-2"/></symbol>
+    <symbol id="ic-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8M17 14.5a5.5 5.5 0 0 1 3.5 4.5"/></symbol>
+    <symbol id="ic-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.2L19 10l-5.1 1.8L12 17l-1.9-5.2L5 10l5.1-1.8L12 3z"/><path d="M18.5 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"/></symbol>
+    <symbol id="ic-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/></symbol>
+    <symbol id="ic-link" viewBox="0 0 24 24"><path d="M10 13.5a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7l-1.3 1.3"/><path d="M14 10.5a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7l1.3-1.3"/></symbol>
+    <symbol id="ic-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
+    <symbol id="ic-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="ic-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></symbol>
+    <symbol id="ic-contrast" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ic-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></symbol>
+    <symbol id="ic-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5"/></symbol>
+  </defs>
+</svg>
+
+<!-- ── Demo 调试条（原型工具，不参与缩放） ───────────────────────────── -->
+<header id="devbar">
+  <div class="dev-brand"><span class="dev-dot"></span><strong>Sidebar Demo</strong><span class="dev-sub">WinUI 3</span></div>
+
+  <div class="dev-group">
+    <span class="dev-label">形态</span>
+    <div class="seg" id="modeSeg">
+      <button data-mode-btn="folded" class="on">收起</button>
+      <button data-mode-btn="rail">工具条</button>
+      <button data-mode-btn="panel">面板</button>
+    </div>
+  </div>
+
+  <div class="dev-group">
+    <span class="dev-label">系统缩放</span>
+    <div class="seg" id="dpiSeg">
+      <button data-dpi="100" class="on">100%</button>
+      <button data-dpi="150">150%</button>
+      <button data-dpi="200">200%</button>
+      <button data-dpi="300">300%</button>
+    </div>
+  </div>
+
+  <div class="dev-group">
+    <span class="dev-label">UI 缩放</span>
+    <div class="stepper">
+      <button id="uiMinus" title="缩小"><svg class="i"><use href="#ic-minus"/></svg></button>
+      <span id="uiLabel">100%</span>
+      <button id="uiPlus" title="放大"><svg class="i"><use href="#ic-plus"/></svg></button>
+    </div>
+  </div>
+
+  <div class="dev-group">
+    <span class="dev-label">贴边</span>
+    <div class="seg" id="sideSeg">
+      <button data-side-btn="left" class="on">左</button>
+      <button data-side-btn="right">右</button>
+    </div>
+  </div>
+
+  <div class="dev-group dev-right">
+    <button class="icon-btn" id="anchorBtn" title="切换上 / 中 / 下锚点"><svg class="i"><use href="#ic-move"/></svg></button>
+    <button class="icon-btn" id="themeBtn" title="主题：跟随系统"><svg class="i"><use href="#ic-contrast"/></svg></button>
+    <button class="icon-btn" id="devToggle" title="收起调试条"><svg class="i"><use href="#ic-chev-left"/></svg></button>
+  </div>
+</header>
+
+<!-- ── 物理屏 / 逻辑视口舞台 ─────────────────────────────────────────── -->
+<div id="screen">
+  <div id="stage" data-density="normal">
+
+    <!-- 课堂桌面：Win11 风格壁纸 + Mica 课件窗口，让 Acrylic 有内容可模糊 -->
+    <div class="desktop">
+      <div class="desk-topbar">
+        <span class="desk-chip">信创一体机 · 课堂桌面</span>
+        <span class="desk-chip dim">第三章　一次函数</span>
+      </div>
+      <div class="desk-slide">
+        <div class="slide-kicker">MATH · GRADE 8</div>
+        <div class="slide-title">一次函数的图像与性质</div>
+        <div class="slide-line w80"></div>
+        <div class="slide-line w60"></div>
+        <div class="slide-line w70"></div>
+        <div class="slide-figure"><div class="fig-axis-x"></div><div class="fig-axis-y"></div><div class="fig-line"></div></div>
+      </div>
+      <div class="desk-bottom">
+        <span>1920 × 1080 物理屏</span>
+        <span id="vbadge">逻辑视口 —</span>
+      </div>
+    </div>
+
+    <!-- ── 侧边栏：三级形态
+         folded = 梯形 + >（真正的收起态）
+         rail   = 竖排工具条（点梯形后的展开态）
+         panel  = 宽面板（详情 / number with text / call #）── -->
+    <aside id="sidebar" data-mode="folded" data-side="left" data-anchor="middle" aria-label="教学侧边栏">
+
+      <!-- ① 收起态：贴边梯形拉手 -->
+      <div id="foldHandle" class="fold-wrap">
+        <div class="fold-edge"></div>
+        <button class="fold-body" id="foldOpen" title="展开侧边栏" aria-label="展开侧边栏">
+          <svg class="i"><use href="#ic-chev-right"/></svg>
+        </button>
+      </div>
+
+      <!-- ② 展开态：竖排工具条 -->
+      <nav id="rail" aria-label="快捷工具条">
+        <button class="rail-btn rail-fold" id="railFold" title="收起为梯形">
+          <svg class="i"><use href="#ic-chev-left"/></svg>
+        </button>
+        <button class="rail-btn rail-drag" id="dragHandle" title="拖动改变位置">
+          <svg class="i"><use href="#ic-move"/></svg>
+        </button>
+        <div class="rail-scroll" id="railTools"><!-- JS 生成 --></div>
+        <div class="rail-sep"></div>
+        <button class="rail-btn rail-panel" id="railPanel" title="展开信息面板">
+          <svg class="i"><use href="#ic-expand"/></svg><span class="rail-tip">面板</span>
+        </button>
+      </nav>
+
+      <!-- ③ 详情面板 -->
+      <section id="panel" aria-hidden="true">
+        <header class="panel-head">
+          <div class="panel-title">
+            <span class="panel-logo"><svg class="i"><use href="#ic-grid"/></svg></span>
+            <div>
+              <strong>教学侧边栏</strong>
+              <span class="caption">AmengTeachingService</span>
+            </div>
+          </div>
+          <div class="panel-actions">
+            <button class="icon-btn" id="panelBack" title="返回工具条"><svg class="i"><use href="#ic-chev-left"/></svg></button>
+            <button class="icon-btn" id="panelClose" title="全部收起"><svg class="i"><use href="#ic-close"/></svg></button>
+          </div>
+        </header>
+
+        <div class="panel-body">
+          <!-- number with text：手稿里点名要的「数字 + 文字」 -->
+          <div class="stat-row" id="statRow">
+            <div class="stat-card"><strong>32</strong><span>已签到</span></div>
+            <div class="stat-card"><strong>03</strong><span>当前课时</span></div>
+            <div class="stat-card"><strong>08</strong><span>PPT 页码</span></div>
+          </div>
+
+          <div class="section-title"><span>快捷工具</span><em>点击即向宿主发事件</em></div>
+          <div class="tool-grid" id="toolGrid"><!-- JS 生成 --></div>
+
+          <div class="section-title"><span>联动卡片</span><em>可自定义 call #</em></div>
+          <button class="call-card" data-call="#title">
+            <span class="call-tag">call #title</span>
+            <strong>标题可自定义</strong>
+            <span class="card-desc">由宿主写入课堂标题 / 班级名，工具条不显示</span>
+          </button>
+          <button class="call-card" data-call="#wrap">
+            <span class="call-tag">call #wrap</span>
+            <strong>板子各自独立信息</strong>
+            <span class="card-desc">批注层 2 页墨迹 · PPT 第 8 页 · AI 待命</span>
+          </button>
+
+          <div class="launch-row">
+            <button id="openRandom"><svg class="i"><use href="#ic-users"/></svg>随机点名</button>
+            <button id="openAI"><svg class="i"><use href="#ic-sparkle"/></svg>打开 AI</button>
+          </div>
+
+          <details class="eventlog" id="eventLogBox">
+            <summary>事件总线 <span class="caption">（Demo 日志）</span></summary>
+            <ul id="eventLog"></ul>
+          </details>
+        </div>
+
+        <footer class="panel-foot">
+          <span class="conn-dot" id="connDot"></span>
+          <span id="connState">Demo 桥接 · 未连接 board</span>
+          <svg class="i"><use href="#ic-link"/></svg>
+        </footer>
+      </section>
+    </aside>
+
+    <div id="devStatus" class="dev-status">自检待运行</div>
+  </div>
+</div>
+
+<script src="sidebar.js" defer></script>
+</body>
+</html>
