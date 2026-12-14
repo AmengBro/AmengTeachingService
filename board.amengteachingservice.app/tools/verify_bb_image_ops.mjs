@@ -150,8 +150,8 @@ t("C7  中间留空：两组只设 left/right，不铺满整行",
   && !/#bbBar(Left|Right)[^}]*width:\s*100/.test(html));
 t("C8  ^ 菜单向上弹、z=9（不压工具栏也不被底栏盖住）",
   hasHtml(/bottom: calc\(100% \+ 10px\)/) && hasHtml(/z-index: 9;/));
-t("C9  所有底栏按钮共用 .bbTbBtn 基类 + .bbBarBtn 胶囊（11-15 展台 +1、11-21 抓手 +1）",
-  (html.match(/class="bbTbBtn bbBarBtn"/g) || []).length === 7);
+t("C9  所有底栏按钮共用 .bbTbBtn 基类 + .bbBarBtn 胶囊（11-15 展台 +1；12-14 抓手 -1 ⇒ 6）",
+  (html.match(/class="bbTbBtn bbBarBtn"/g) || []).length === 6);
 t("C10 新按钮全是内联 SVG 图标，不用 emoji",
   /<button id="bbAddShot"[\s\S]{0,260}?<svg/.test(html)
   && /<button id="bbSettings"[\s\S]{0,260}?<svg/.test(html)
@@ -326,18 +326,19 @@ t("G7  无边模式放开夹屏（拖拽 / 缩放 / resize 护栏都认 panEnabl
   /function clampBbEl\(el\) \{\s*if \(panEnabled\(\)\) return;/.test(js)
   && /if \(!panEnabled\(\)\) \{\s*if \(l < 0\) l = 0;/.test(js)
   && (js.match(/panEnabled\(\) \? /g) || []).length >= 3);
-t("G8  抓手按钮：双类胶囊 + 只在无边开启时显示 + .on 高亮",
-  /<button id="bbPanBtn" class="bbTbBtn bbBarBtn"/.test(html)
-  && /#bbPanBtn \{ display: none; \}/.test(html)
-  && /body\[data-borderless="on"\] #bbPanBtn \{ display: inline-flex; \}/.test(html)
+t("G8  12-14 抓手按钮已删（并入选择工具），.on 高亮样式保留给其它开关",
+  !/id="bbPanBtn"/.test(html)
+  && !/#bbPanBtn \{/.test(html)
   && /\.bbTbBtn\.bbBarBtn\.on \{/.test(html));
-t("G9  抓手点击切 panToolOn 并撤销正在写的一笔",
-  /bbPanBtn\.addEventListener\("click"[\s\S]{0,420}?panToolOn = !panToolOn[\s\S]{0,220}?if \(active\) \{ active = null; redraw\(\); \}/.test(js));
+t("G9  12-14 选择工具单指空白平移：singleSelectBlank + tapDeselect + 轻点取消",
+  /const singleSelectBlank =[\s\S]{0,200}?n === 1 && tool === "select"/.test(js)
+  && /tapDeselect: singleSelectBlank/.test(js)
+  && /if \(panGesture\.tapDeselect\) \{[\s\S]{0,220}?moved < TAP_SLOP_PX\) selectBbImage\(null\)/.test(js));
 t("G10 手势分流排在「选择 / 书写」之前，且手掌判定优先（bugfix 11-23）",
   js.indexOf("if (panEnabled() && !eraserGesture) {") < js.indexOf('blackboard && tool === "select"')
   && /if \(n >= 2 && isPalm\(\)\) [\s\S]{0,180}?enterPalmEraser\(\);/.test(js));
-t("G11 2~3 指进入平移并撤销正在写的这一笔（希沃口径）",
-  /if \(panToolOn \|\| n >= 2\)[\s\S]{0,320}?if \(active\) \{ active = null; redraw\(\); \}[\s\S]{0,420}?panGesture = \{/.test(js));
+t("G11 2~3 指 / 选择空白进入手势并撤销正在写的这一笔（希沃口径）",
+  /if \(singleSelectBlank \|\| n >= 2\) \{[\s\S]{0,220}?if \(active\) \{ active = null; redraw\(\); \}[\s\S]{0,420}?panGesture = \{/.test(js));
 t("G12 平移按触点中点位移反向移动视口原点，pan 不设上下限（12-11 变换移入 gesture-lock）",
   /panZoomNextView\(panGesture, \{ cx, cy, dist \}, viewScale\)/.test(js)
   && /from "\.\/gesture-lock\.js"/.test(js)
@@ -349,8 +350,8 @@ t("G13 抬指重设基准（3 指→2 指不跳，scale/dist 同步），抓手�
 t("G14 手势只在黑板+无边生效，不改设置页 / 全局手掌判定",
   /function panEnabled\(\) \{\s*return blackboard && borderlessBlackboard;/.test(js)
   && !/function setBorderlessBlackboard[\s\S]{0,500}?palmDetectMode\s*=/.test(js));
-t("G15 关闭开关 bakePan 烘回屏幕系 + pan/scale 归零 + 抓手复位（逐像素回退）",
-  /if \(borderlessBlackboard && !next\) \{[\s\S]{0,120}?bakePan\(\);[\s\S]{0,220}?panToolOn = false;/.test(js)
+t("G15 关闭开关 bakePan 烘回屏幕系 + pan/scale 归零（12-14 抓手已删，无复位项）",
+  /if \(borderlessBlackboard && !next\) \{[\s\S]{0,160}?bakePan\(\);[\s\S]{0,120}?panGesture = null;/.test(js)
   && /function bakePan\(\)[\s\S]{0,900}?setView\(0, 0, 1\);/.test(js));
 t("G16 进 / 出黑板都把 pan/scale 归零（不跨会话保留）",
   /async function enterBlackboard\(\)[\s\S]{0,700}?setView\(0, 0, 1\);/.test(js)
@@ -397,9 +398,9 @@ t("H5  两指捏合：锁定 zoom 后间距比算缩放、锚点=锁定中点（
   && /panZoomNextView\(panGesture, \{ cx, cy, dist \}, viewScale\)/.test(js)
   && /panGesture\.kind = kind;/.test(js)
   && !/const target = clamp\(panGesture\.scale \* \(dist \/ panGesture\.dist\)/.test(js));
-t("H6  3 指 / 抓手单指只平移不缩放（开局即锁 pan，缩放永久失效）",
-  /kind: initialGestureKind\(\{ panToolOn, count: pts\.length, dist \}\)/.test(js)
-  && /pts\.length !== 2 \|\| panToolOn\)\) panGesture\.kind = "pan"/.test(js));
+t("H6  3 指 / 选择空白单指只平移不缩放（开局即锁 pan；12-14 去掉抓手字段）",
+  /kind: initialGestureKind\(\{ count: pts\.length, dist \}\)/.test(js)
+  && /panGesture\.kind === null && pts\.length !== 2\) panGesture\.kind = "pan"/.test(js));
 t("H7  落笔宽度除 scale（缩放后视觉粗细与设定值/橡皮指示器一致）",
   /width: \(effectiveTool\(\) === "eraser" \? eraserWidth : penWidth\) \/ viewScale/.test(js));
 t("H8  syncBbWorld 存世界固有尺寸 iw/ih，保存包围盒用 iw/ih 不用 offsetWidth",

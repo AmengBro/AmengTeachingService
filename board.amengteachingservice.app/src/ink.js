@@ -12,11 +12,12 @@ import {
   pickContacts,
   touchValidOf,
 } from "./eraser-geom.js";
-// 无边黑板：多指平移/缩放互斥（12-11）。判定与变换都是纯函数，脱机可单测。
+// 无边黑板：多指平移/缩放互斥（12-11）+ 图片双手中心缩放（12-14）。纯函数脱机可单测。
 import {
   decideGestureKind,
   initialGestureKind,
   panZoomNextView,
+  imageZoomRect,
 } from "./gesture-lock.js";
 // 笔画归属（12-11）：防第二指坐标串进第一指的笔画 / 提前提交。纯函数可单测。
 import { strokeSamplesFor, shouldCommitStroke } from "./stroke-owner.js";
@@ -68,22 +69,24 @@ let panY = 0;
 let viewScale = 1;
 const VIEW_SCALE_MIN = 0.25;
 const VIEW_SCALE_MAX = 4;
-/** 抓手工具（单指拖动画布）是否选中；只在无边模式下可见。 */
-let panToolOn = false;
 /**
  * 平移 / 缩放会话。{cx,cy,panX,panY,scale,dist} 是**即时基准**（手指增减时重设）；
  * {kind,startCx,startCy,startDist} 是**开局判定**：kind 一旦锁定本次手势不再改。
- *   kind = null 观察中（画面冻结） | "pan" 只平移 | "zoom" 只缩放。
+ *   kind = null 观察中（画面冻结） | "pan" 只平移 | "zoom" 只缩放（图片 or 视图）。
+ *
+ * 🔴 12-14 两处重构：
+ *   ① 抓手并入「选择」工具 ⇒ 删除独立 panToolOn，单指空白平移由 tool==="select" 触发；
+ *   ② 两指同落一张图 ⇒ kind 锁 "image-zoom"，缩放该图（中心不变），而非视图。
  */
 let panGesture = null;
+/** 「选择 + 点空白」轻点与拖动的位移分界（CSS px）：小于它算轻点 ⇒ 取消选中。 */
+const TAP_SLOP_PX = 8;
 /** 笔画包围盒缓存。用 WeakMap 而非挂在 stroke 上：不进草稿、不污染数据结构。 */
 const strokeBoxes = new WeakMap();
 /** 按内容包围盒合成时的输出上限（CSS px）；超过等比缩小，内容不丢。 */
 const BB_SAVE_MAX = 4096;
 /** 合成时给内容留的白边（CSS px）。 */
 const BB_SAVE_PAD = 48;
-
-const bbPanBtn = document.getElementById("bbPanBtn");
 
 function panEnabled() {
   return blackboard && borderlessBlackboard;
@@ -962,7 +965,7 @@ canvas.addEventListener("pointerdown", (e) => {
   //    指针几乎不会移出，捕获本身价值不大，去掉更稳。
   e.preventDefault();
 
-  // ── 无限平移：手掌判定**优先于**抓手 / 多指手势（11-23 bugfix）──
+  // ── 无限平移：手掌判定**优先于**多指手势（11-23 bugfix）──
   // 🔴 上一版这里 n>=2 一律抢进平移，把 isPalm()/enterPalmEraser() 整条掐死 ⇒
   //    「更新后彻底无法触发大橡皮」。contacts 模式要 ≥5 指才判手掌，2/3 指平移不会
   //    误判；面积模式靠绝对面积区分手指/手掌。所以先判手掌、再分流手势，两者共存。
@@ -970,25 +973,68 @@ canvas.addEventListener("pointerdown", (e) => {
   if (panEnabled() && !eraserGesture) {
     const n = activePointers.size;
     if (n >= 2 && isPalm()) {
-      if (panGesture) panGesture = null;   // 平移中途升级成手掌 ⇒ 收回平移会话
+      if (panGesture) panGesture = null;   // 手势中途升级成手掌 ⇒ 收回会话
       enterPalmEraser();
       return;
     }
     if (panGesture) return;                 // 手势中新增触点：只记账，不改基准
-    if (panToolOn || n >= 2) {
-      // 双指落下 ⇒ 撤销正在写的这一笔（PLAN 待拍板 #2 已确认：希沃口径），不进 strokes
+
+    const pts = [...activePointers.values()];
+
+    // 🆕 12-14「图片双手中心缩放」：两指**都落在同一张图**上 ⇒ 锁 image-zoom。
+    //    跨两张图 / 一图一空 ⇒ 不进这里，落到下面的视图手势（缩视图 / 平移）。
+    //    判定用屏幕坐标命中（触点都是 clientX/Y），与拖图命中测试同一套 bbHitTest。
+    if (pts.length === 2) {
+      const imgA = bbHitTest(pts[0].x, pts[0].y);
+      const imgB = bbHitTest(pts[1].x, pts[1].y);
+      if (imgA && imgA === imgB) {
+        // 可能第一指先在拖这张图 ⇒ 撤销拖图 / resize 会话，避免两套 move 打架。
+        abortBbSessions();
+        if (active) { active = null; redraw(); }
+        syncBbWorld(imgA); // 取最新世界尺寸与中心
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const cx = (pts[0].x + pts[1].x) / 2;
+        const cy = (pts[0].y + pts[1].y) / 2;
+        // 记录开局这两指的 ID：缩放全程只认它们的间距，第三指落下/抬起都不干扰
+        // （否则 pts.length!==2 ⇒ dist=0 ⇒ 图片瞬间缩到最小）。
+        const ids = [...activePointers.keys()];
+        panGesture = {
+          cx, cy, panX, panY, scale: viewScale, dist,
+          startCx: cx, startCy: cy, startDist: dist,
+          kind: "image-zoom",
+          imageIds: [ids[0], ids[1]],
+          imageItem: imgA,
+          imageBase: {
+            iw: imgA.iw, ih: imgA.ih,
+            cx: imgA.wx + imgA.iw / 2,
+            cy: imgA.wy + imgA.ih / 2,
+          },
+        };
+        console.log(`[手势] 开局 kind=image-zoom（图片中心缩放）间距=${dist.toFixed(1)}`);
+        hideEraserCursor();
+        return;
+      }
+    }
+
+    // 🆕 12-14「抓手并入选择」：选择工具单指点**空白** ⇒ 开单指平移会话
+    //    （命中图片 / 手柄不在这里，落到下面的 select 分支做拖图 / resize）。
+    //    抬手时按位移判：轻点 = 取消选中；拖过 = 平移画布（保留选中）。
+    const singleSelectBlank =
+      n === 1 && tool === "select" &&
+      !bbHandleHit(pts[0].x, pts[0].y) && !bbHitTest(pts[0].x, pts[0].y);
+    if (singleSelectBlank || n >= 2) {
+      abortBbSessions();
+      // 多指落下 ⇒ 撤销正在写的这一笔（PLAN 待拍板 #2 已确认：希沃口径），不进 strokes
       if (active) { active = null; redraw(); }
-      const pts = [...activePointers.values()];
       const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
       const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-      // 两指初始间距：缩放的基准；抓手单指 / 3 指为 0 ⇒ 只平移不缩放。
       const dist = pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
       panGesture = {
         cx, cy, panX, panY, scale: viewScale, dist,
-        // 🆕 12-11 手势互斥：开局判定基准固定不变（手指增减只重设上面的即时基准）。
         startCx: cx, startCy: cy, startDist: dist,
-        // 真两指 ⇒ null 观察前几帧；抓手 / 3 指 / 无间距 ⇒ 只能平移，直接锁 pan。
-        kind: initialGestureKind({ panToolOn, count: pts.length, dist }),
+        // 单指选择空白 / 3 指 ⇒ 开局锁 pan；真两指 ⇒ null 观察前几帧再定 pan/zoom。
+        kind: initialGestureKind({ count: pts.length, dist }),
+        tapDeselect: singleSelectBlank,
       };
       console.log(`[手势] 开局 kind=${panGesture.kind ?? "观察中"} 触点=${pts.length} 间距=${dist.toFixed(1)}`);
       hideEraserCursor();
@@ -1081,7 +1127,9 @@ canvas.addEventListener("pointermove", (e) => {
   // 平移 / 缩放会话（12-11 互斥）：开局动作幅度锁定哪一种，本次手势另一种永久失效。
   // 手指向右 ⇒ 内容跟着向右 ⇒ 视口原点左移。世界没有边界，pan 不夹范围。
   if (panGesture) {
-    if (samples) samples.forEach(applyMove); else applyMove(e);
+    // 🔴 空合并事件回退：samples 为 [] 时也要把外层 e 记进触点表，否则掌擦/手势
+    //    读到的触点位置滞后一帧（codex 12-14 指出的遗漏）。
+    if (samples && samples.length) samples.forEach(applyMove); else applyMove(e);
     updateHudTouch();
     const pts = [...activePointers.values()];
     if (pts.length) {
@@ -1089,12 +1137,40 @@ canvas.addEventListener("pointermove", (e) => {
       const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
       const dist = pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
 
-      // 观察期触点数变了（加/减到非 2 指，或抓手介入）⇒ 这手势不可能缩放，直接锁平移。
-      if (panGesture.kind === null && (pts.length !== 2 || panToolOn)) panGesture.kind = "pan";
+      // 🆕 12-14 图片中心缩放：只按间距比改这张图的固有尺寸，中心世界坐标钉死不动。
+      //    与平移天然互斥（本分支不 setView），任何工具下都走这条。
+      if (panGesture.kind === "image-zoom") {
+        // 只认开局那两指的间距（第三指落下不参与）；任 getId 抬起即由 endPointer 收尾。
+        const p0 = activePointers.get(panGesture.imageIds[0]);
+        const p1 = activePointers.get(panGesture.imageIds[1]);
+        if (!p0 || !p1) return;
+        const imgDist = Math.hypot(p0.x - p1.x, p0.y - p1.y);
+        const b = panGesture.imageBase;
+        const ratio = imgDist / (panGesture.startDist > 0 ? panGesture.startDist : 1);
+        const rect = imageZoomRect(b, ratio, {
+          minW: BB_MIN_W / viewScale,
+          minH: BB_MIN_H / viewScale,
+          maxW: BB_SAVE_MAX / viewScale,
+          maxH: BB_SAVE_MAX / viewScale,
+        });
+        const it = panGesture.imageItem;
+        it.iw = rect.iw; it.ih = rect.ih;
+        it.wx = rect.wx; it.wy = rect.wy;
+        it.el.style.width = Math.round(rect.iw * viewScale) + "px";
+        it.el.style.height = Math.round(rect.ih * viewScale) + "px";
+        it.el.style.left = Math.round((rect.wx - panX) * viewScale) + "px";
+        it.el.style.top = Math.round((rect.wy - panY) * viewScale) + "px";
+        renderBbHandles();
+        renderBbToolbar();
+        return;
+      }
+
+      // 观察期触点数变了（加/减到非 2 指）⇒ 这手势不可能缩放，直接锁平移。
+      if (panGesture.kind === null && pts.length !== 2) panGesture.kind = "pan";
 
       // 前几帧：比「中点位移」与「间距变化」，谁明显更大就锁谁。判定期间画面冻结，
       // 锁定那一刻把即时基准同步过来 ⇒ 不会有从冻结位置跳一下的问题。
-      if (panGesture.kind === null && pts.length === 2 && !panToolOn) {
+      if (panGesture.kind === null && pts.length === 2) {
         const kind = decideGestureKind(
           { cx: panGesture.startCx, cy: panGesture.startCy, dist: panGesture.startDist },
           { cx, cy, dist }
@@ -1162,10 +1238,18 @@ function endPointer(e) {
   activePointers.delete(e.pointerId);
   updateHudTouch();
 
-  // 平移手势结束：抬掉一根手指时**重设基准**，否则 3 指→2 指中点会跳，画面跟着抖一下。
-  // 抓手模式是单指平移，抬起即结束；多指则等剩余触点 < 2 才收。
+  // 平移/缩放手势结束。image-zoom 与单指选择平移抬起即收；多指视图手势抬掉一根
+  // 手指时**重设基准**，否则 3 指→2 指中点会跳，画面跟着抖一下。
   if (panGesture) {
-    if (!panToolOn && activePointers.size >= 2) {
+    if (panGesture.kind === "image-zoom") {
+      // 只有开局那两指之一抬起才收会话；第三指落下 / 抬起不干扰缩放。
+      if (panGesture.imageIds.includes(e.pointerId)) panGesture = null;
+    } else if (panGesture.tapDeselect) {
+      // 「选择 + 轻点空白」：位移没超过阈值 ⇒ 取消选中（拖过就算平移，保留选中）。
+      const moved = Math.hypot(e.clientX - panGesture.startCx, e.clientY - panGesture.startCy);
+      if (moved < TAP_SLOP_PX) selectBbImage(null);
+      panGesture = null;
+    } else if (activePointers.size >= 2) {
       const pts = [...activePointers.values()];
       // 抬掉一根手指 ⇒ 重设**即时**基准（中点 / pan / scale / 两指间距），
       // 否则 3 指→2 指时中点会跳、或 2 指缩放会突然弹回旧倍率。
@@ -2090,7 +2174,7 @@ function setBbBgColor(color) {
 /**
  * 无边黑板开关：**真的改变画布行为**（11-21 M3 第一刀）。
  * 开启 ⇒ 允许 pan 变化（画面不动，用户拖一下才走）；
- * 关闭 ⇒ bakePan() 把内容烘回屏幕系、pan 归零、抓手复位 ⇒ 逐像素回退旧版。
+ * 关闭 ⇒ bakePan() 把内容烘回屏幕系、pan 归零 ⇒ 逐像素回退旧版。
  * 只在黑板态生效；普通透明批注层 pan 恒 0。
  */
 function setBorderlessBlackboard(on, persist = true) {
@@ -2098,11 +2182,6 @@ function setBorderlessBlackboard(on, persist = true) {
   if (borderlessBlackboard && !next) {
     bakePan();
     panGesture = null;
-    panToolOn = false;
-    if (bbPanBtn) {
-      bbPanBtn.classList.remove("on");
-      bbPanBtn.setAttribute("aria-pressed", "false");
-    }
   }
   borderlessBlackboard = next;
   document.body.dataset.borderless = next ? "on" : "off";
@@ -2294,6 +2373,27 @@ function onBbDragEnd(e) {
   window.removeEventListener("pointerup", onBbDragEnd);
   window.removeEventListener("pointercancel", onBbDragEnd);
   renderBbHandles();
+}
+
+/**
+ * 中断正在进行拖图 / 手柄缩放的会话（不依赖某个 pointer 事件）。
+ * 用于手势抢先：第一指开始拖图、第二指落下判定为图片双手缩放 / 多指手势时，
+ * 两套 pointermove 不能同时改同一张图，必须先收掉旧的。
+ */
+function abortBbSessions() {
+  if (bbDrag) {
+    bbDrag.el.classList.remove("dragging");
+    bbDrag = null;
+    window.removeEventListener("pointermove", onBbDragMove);
+    window.removeEventListener("pointerup", onBbDragEnd);
+    window.removeEventListener("pointercancel", onBbDragEnd);
+  }
+  if (bbResize) {
+    bbResize = null;
+    window.removeEventListener("pointermove", onBbResizeMove);
+    window.removeEventListener("pointerup", onBbResizeEnd);
+    window.removeEventListener("pointercancel", onBbResizeEnd);
+  }
 }
 
 /**
@@ -2668,14 +2768,9 @@ async function exitBlackboard() {
   clearStack = [];
   active = null;
   hideEraserCursor();
-  // 退出即回到单屏世界：pan / scale / 平移会话 / 抓手全部复位（内容已清空，不用 bake）。
+  // 退出即回到单屏世界：pan / scale / 平移会话全部复位（内容已清空，不用 bake）。
   setView(0, 0, 1);
   panGesture = null;
-  panToolOn = false;
-  if (bbPanBtn) {
-    bbPanBtn.classList.remove("on");
-    bbPanBtn.setAttribute("aria-pressed", "false");
-  }
   redraw();
   // 退出必须按「进黑板之前」的穿透态还原；日志打实际值，真机可直接核对（issue #1）。
   const restoredThrough = bbPrevThrough;
@@ -2812,22 +2907,9 @@ bbAddShot.addEventListener("click", () => {
   closeBbSaveMenu();
   beginCapture("shot");
 });
-// 【抓手】只在无边模式出现（CSS 按 body[data-borderless] 显隐）：单指拖动画布平移，
-// 与书写 / 选择 / 手掌判定互斥 —— pointerdown 里 pan 分支排在它们前面。
-if (bbPanBtn) {
-  bbPanBtn.addEventListener("click", () => {
-    panToolOn = !panToolOn;
-    bbPanBtn.classList.toggle("on", panToolOn);
-    bbPanBtn.setAttribute("aria-pressed", String(panToolOn));
-    if (panToolOn) {
-      if (active) { active = null; redraw(); }
-      showToast("抓手已开启 · 拖动画布平移（再点一次关闭）");
-    } else {
-      panGesture = null;
-      showToast("抓手已关闭");
-    }
-  });
-}
+// 🆕 12-14 抓手并入「选择」工具：独立抓手按钮已移除。无边模式下选「选择」后，
+// 单指拖空白处即平移画布、轻点即取消选中（见 pointerdown / endPointer 的
+// singleSelectBlank 分支）；无需额外开关，工具语义更统一。
 bbSave.addEventListener("click", () => {
   closeBbSaveMenu();
   saveBlackboard(true);
@@ -2906,7 +2988,7 @@ bbInsertStage.addEventListener("click", async () => {
   }
   emit("screenshot-insert", { dataUrl }).catch(() => {});
 });
-// 初始模式：黑板模式 ⇒ 【作为截图插入】默认藏；无边默认关 ⇒ 抓手也藏。
+// 初始模式：黑板模式 ⇒ 【作为截图插入】默认藏（抓手已并入选择工具，无独立按钮）。
 setBbMode("board");
 document.body.dataset.borderless = borderlessBlackboard ? "on" : "off";
 document.body.dataset.pan = "0,0";

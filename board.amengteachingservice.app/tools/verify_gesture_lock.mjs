@@ -36,11 +36,11 @@ function gesture(kind, overrides = {}) {
 }
 
 console.log("== A. 开局就能判定的类型 ==");
-t("A1 抓手单指 ⇒ 直接锁平移", initialGestureKind({ panToolOn: true, count: 1, dist: 0 }) === "pan");
-t("A2 3 指 ⇒ 直接锁平移", initialGestureKind({ panToolOn: false, count: 3, dist: 0 }) === "pan");
-t("A3 两指零间距 ⇒ 直接锁平移", initialGestureKind({ panToolOn: false, count: 2, dist: 0 }) === "pan");
-t("A4 真两指有间距 ⇒ 观察中(null)", initialGestureKind({ panToolOn: false, count: 2, dist: 200 }) === null);
-t("A5 抓手 + 两指 ⇒ 锁平移（缩放无效）", initialGestureKind({ panToolOn: true, count: 2, dist: 200 }) === "pan");
+t("A1 单指（选择空白平移）⇒ 直接锁平移", initialGestureKind({ count: 1, dist: 0 }) === "pan");
+t("A2 3 指 ⇒ 直接锁平移", initialGestureKind({ count: 3, dist: 0 }) === "pan");
+t("A3 两指零间距 ⇒ 直接锁平移", initialGestureKind({ count: 2, dist: 0 }) === "pan");
+t("A4 真两指有间距 ⇒ 观察中(null)", initialGestureKind({ count: 2, dist: 200 }) === null);
+t("A5 旧 panToolOn 字段被忽略：真两指仍观察（12-14 抓手已删）", initialGestureKind({ count: 2, dist: 200, panToolOn: true }) === null);
 
 console.log("== B. 前几帧幅度判定 ==");
 t("B1 纯平移：中点右移 48、间距不变 ⇒ pan", K({ cx: 548, cy: 300, dist: 200 }) === "pan");
@@ -94,8 +94,8 @@ t("D3 pointermove 先判定后变换，冻结期不调 setView",
   /decideGestureKind\([\s\S]{0,900}?panZoomNextView\([\s\S]{0,150}?if \(next\) setView/.test(ink));
 t("D4 旧「两指同时平移+缩放」内联公式已删",
   !/const target = clamp\(panGesture\.scale \* \(dist \/ panGesture\.dist\)/.test(ink));
-t("D5 触点数变化 ⇒ 锁平移（缩放不可能了）",
-  /panGesture\.kind === null && \(pts\.length !== 2 \|\| panToolOn\)\) panGesture\.kind = "pan"/.test(ink));
+t("D5 触点数变化 ⇒ 锁平移（缩放不可能了；12-14 去掉抓手条件）",
+  /panGesture\.kind === null && pts\.length !== 2\) panGesture\.kind = "pan"/.test(ink));
 t("D6 endPointer 只在观察期重设判定基准，锁定后不重判",
   /if \(panGesture\.kind === null\) \{[\s\S]{0,160}?startCx = cx/.test(ink));
 t("D7 普通透明层仍不受影响（手势只在 panEnabled 门控内）",

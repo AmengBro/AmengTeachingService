@@ -389,10 +389,8 @@
     #bbInsertStage { display: none; }
     body[data-bb-mode="stage"] #bbInsertStage { display: inline-flex; }
 
-    /* 【抓手】只在「无边黑板」开启时出现；ID 选择器压过 .bbTbBtn 的 inline-flex。
-       .on 高亮与展台「冻结开关」同一套 accent 语义。 */
-    #bbPanBtn { display: none; }
-    body[data-borderless="on"] #bbPanBtn { display: inline-flex; }
+    /* .on 高亮与展台「冻结开关」同一套 accent 语义（12-14 抓手按钮已并入选择工具，
+       独立 #bbPanBtn 显隐规则移除，高亮样式仍给其它开关用）。 */
     .bbTbBtn.bbBarBtn.on {
       background: var(--accent);
       border-color: var(--accent);
@@ -697,11 +695,8 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M9 11l2-2 2 2 2-2"/></svg>
       <span>作为截图插入</span>
     </button>
-    <!-- 无边黑板专属：抓手（单指拖动画布平移）。默认藏，靠 body[data-borderless] 显示。 -->
-    <button id="bbPanBtn" class="bbTbBtn bbBarBtn" type="button" title="抓手：拖动画布平移" aria-pressed="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></svg>
-      <span>抓手</span>
-    </button>
+    <!-- 12-14 抓手已并入「选择」工具：无边模式下选「选择」后单指拖空白即平移画布，
+         不再有独立按钮。 -->
   </div>
   <div id="bbBarRight">
     <div id="bbSaveGroup">

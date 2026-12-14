@@ -50,12 +50,44 @@ export function decideGestureKind(start, cur, opts = {}) {
 }
 
 /**
- * 开局就能确定的类型：抓手单指 / 非两指 / 两指间距为 0 ⇒ 只能平移，直接锁 pan。
+ * 开局就能确定的类型：非两指 / 两指间距为 0 ⇒ 只能平移，直接锁 pan。
  * 真正的两指手势才留 null 交给 decideGestureKind 观察。
+ *
+ * 🔴 12-14：抓手合并进「选择」工具后不再有独立 panToolOn 开关；
+ *    单指空白平移在 ink.js 里直接锁 pan，这里只服务多指会话（count>=2）。
  */
-export function initialGestureKind({ panToolOn, count, dist }) {
-  if (panToolOn || count !== 2 || !(dist > 0)) return "pan";
+export function initialGestureKind({ count, dist }) {
+  if (count !== 2 || !(dist > 0)) return "pan";
   return null;
+}
+
+/**
+ * 图片双手缩放：按两指间距比缩放图片的**固有尺寸（世界单位）**，
+ * 保持图片**中心世界坐标不变**（用户 12-14：双手在图上 = 以图中心缩放该图）。
+ *
+ * 等比 clamp：取最紧的限制条件，宽高比永远不变；不会缩成负尺寸或翻面。
+ */
+export function imageZoomRect(base, ratio, opts = {}) {
+  const minW = opts.minW ?? 20;
+  const minH = opts.minH ?? 20;
+  const maxW = opts.maxW ?? 20000;
+  const maxH = opts.maxH ?? 20000;
+  const iw0 = base.iw > 0 ? base.iw : 1;
+  const ih0 = base.ih > 0 ? base.ih : 1;
+  const k = Math.max(
+    minW / iw0,
+    minH / ih0,
+    Math.min(maxW / iw0, maxH / ih0, ratio)
+  );
+  const iw = iw0 * k;
+  const ih = ih0 * k;
+  return {
+    iw,
+    ih,
+    wx: base.cx - iw / 2,
+    wy: base.cy - ih / 2,
+    k,
+  };
 }
 
 /**
