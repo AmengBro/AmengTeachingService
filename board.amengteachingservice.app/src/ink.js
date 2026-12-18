@@ -2065,7 +2065,7 @@ captureOverlay.addEventListener("pointercancel", () => {
 
 window.addEventListener("keydown", (e) => {
   if (captureMode && e.key === "Escape") cancelCapture();
-  else if (e.key === "Escape") closeBbSaveMenu();
+  else if (e.key === "Escape") closeBbMoreMenu();
   if (e.key === "Escape" && !captureMode) closeBbPanel();
 });
 
@@ -2110,20 +2110,17 @@ const bbHandles = document.getElementById("bbHandles");
 const bbToolbar = document.getElementById("bbToolbar");
 const bbExit = document.getElementById("bbExit");
 const bbSave = document.getElementById("bbSave");
-// 底栏通栏（11-14）：左右两组容器 + 三个新按钮 + ^ 的保存方式菜单
-const bbBarLeft = document.getElementById("bbBarLeft");
-const bbBarRight = document.getElementById("bbBarRight");
+// 12-18 底栏折叠：左下角贴边「更多」入口 + 向上 flyout 菜单
+const bbMoreWrap = document.getElementById("bbMoreWrap");
+const bbMoreBtn = document.getElementById("bbMoreBtn");
+const bbMoreMenu = document.getElementById("bbMoreMenu");
 const bbAddShot = document.getElementById("bbAddShot");
-const bbSaveGroup = document.getElementById("bbSaveGroup");
-const bbSaveMore = document.getElementById("bbSaveMore");
-const bbSaveMenu = document.getElementById("bbSaveMenu");
 
-/** 底栏左右两组一起显隐；收起时顺手关掉 ^ 菜单和设置抽屉，免得悬在半空。 */
+/** 底栏（折叠后 = 左下角「更多」入口）显隐；收起时顺手关掉 flyout 与设置抽屉。 */
 function setBbBarVisible(on) {
-  bbBarLeft.classList.toggle("on", on);
-  bbBarRight.classList.toggle("on", on);
+  bbMoreWrap.classList.toggle("on", on);
   if (!on) {
-    closeBbSaveMenu();
+    closeBbMoreMenu();
     closeBbPanel();
   }
 }
@@ -2142,7 +2139,7 @@ function closeBbPanel() {
 }
 function toggleBbPanel() {
   const on = !bbPanel.classList.contains("on");
-  if (on) closeBbSaveMenu();       // 与 ^ 菜单互斥，两个都开只会互压
+  if (on) closeBbMoreMenu();       // 与「更多」flyout 互斥，两个都开只会互压
   bbPanel.classList.toggle("on", on);
   bbPanel.setAttribute("aria-hidden", String(!on));
   bbSettings.setAttribute("aria-expanded", String(on));
@@ -2233,18 +2230,17 @@ function setBbPeek(on) {
   document.body.classList.toggle("bbPeek", on);
 }
 
-/** ^ 是「保存方式」专用展开位，不是通用「更多」（PLAN §1.3 / 待拍板 #8）。 */
-function closeBbSaveMenu() {
-  bbSaveMenu.classList.remove("on");
-  bbSaveMore.classList.remove("expanded");
-  bbSaveMore.setAttribute("aria-expanded", "false");
+/** 12-18 折叠后的「更多」flyout 菜单（含原来的 保存/添加截图/退出/黑板设置）。
+ *  与设置抽屉互斥（同为 z=9），与 ^ 菜单的旧逻辑合流到这里。 */
+function closeBbMoreMenu() {
+  bbMoreMenu.classList.remove("on");
+  bbMoreBtn.setAttribute("aria-expanded", "false");
 }
-function toggleBbSaveMenu() {
-  const on = !bbSaveMenu.classList.contains("on");
+function toggleBbMoreMenu() {
+  const on = !bbMoreMenu.classList.contains("on");
   if (on) closeBbPanel();          // 与设置抽屉互斥（同为 z=9）
-  bbSaveMenu.classList.toggle("on", on);
-  bbSaveMore.classList.toggle("expanded", on);
-  bbSaveMore.setAttribute("aria-expanded", String(on));
+  bbMoreMenu.classList.toggle("on", on);
+  bbMoreBtn.setAttribute("aria-expanded", String(on));
 }
 
 /** 黑板底色唯一来源是文件开头声明的 `bbBgColor`（11-15 起可在抽屉里改）。
@@ -2881,7 +2877,7 @@ async function saveBlackboard(withImages = true) {
  */
 async function saveBlackboardScreenshot() {
   if (!blackboard) return;
-  closeBbSaveMenu();
+  closeBbMoreMenu();
   setBbBarVisible(false);
   bbToolbar.classList.remove("on");
   bbHandles.classList.remove("on");
@@ -2899,36 +2895,28 @@ async function saveBlackboardScreenshot() {
   }
 }
 
-// ── 黑板底栏通栏接线（11-14）────────────────────────────────────
-bbExit.addEventListener("click", () => exitBlackboard());
-// 【添加新截图】复用已有「框选 → 插入」链路：框选完点「插入」会 emit
-// screenshot-insert → enterBlackboard()（已在黑板则直接跳过）→ addBbImage()。
-bbAddShot.addEventListener("click", () => {
-  closeBbSaveMenu();
-  beginCapture("shot");
-});
-// 🆕 12-14 抓手并入「选择」工具：独立抓手按钮已移除。无边模式下选「选择」后，
-// 单指拖空白处即平移画布、轻点即取消选中（见 pointerdown / endPointer 的
-// singleSelectBlank 分支）；无需额外开关，工具语义更统一。
-bbSave.addEventListener("click", () => {
-  closeBbSaveMenu();
-  saveBlackboard(true);
-});
-bbSaveMore.addEventListener("click", (e) => {
+// ── 黑板底栏折叠接线（12-18）────────────────────────────────────
+// 点「更多」展开/收起 flyout 菜单；菜单里的条目统一委托，点完顺手收菜单。
+bbMoreBtn.addEventListener("click", (e) => {
   e.stopPropagation();
-  toggleBbSaveMenu();
+  toggleBbMoreMenu();
 });
-bbSaveMenu.addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-save]");
+bbMoreMenu.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
   if (!btn) return;
-  if (btn.dataset.save === "ink-only") saveBlackboard(false);
-  else if (btn.dataset.save === "screenshot") saveBlackboardScreenshot();
-});
-// 【黑板设置】改成展开卡片抽屉（11-15）；独立设置窗口仍由 dock「更多 → 设置」进。
-bbSettings.addEventListener("click", (e) => {
-  e.stopPropagation();
-  closeBbSaveMenu();
-  toggleBbPanel();
+  // 「保存笔迹」的三种方式：含图片（主项）/ 仅笔迹 / 截图保存
+  if (btn.dataset.save === "ink-only") { closeBbMoreMenu(); saveBlackboard(false); return; }
+  if (btn.dataset.save === "screenshot") { closeBbMoreMenu(); saveBlackboardScreenshot(); return; }
+  switch (btn.id) {
+    case "bbSave": closeBbMoreMenu(); saveBlackboard(true); break;
+    // 【添加新截图】复用已有「框选 → 插入」链路：框选完点「插入」会 emit
+    // screenshot-insert → enterBlackboard()（已在黑板则直接跳过）→ addBbImage()。
+    case "bbAddShot": closeBbMoreMenu(); beginCapture("shot"); break;
+    // 【黑板设置】展开卡片抽屉（11-15）；独立设置窗口仍由 dock「更多 → 设置」进。
+    case "bbSettings": closeBbMoreMenu(); toggleBbPanel(); break;
+    // 【退出】退出黑板（原左栏入口）。
+    case "bbExit": closeBbMoreMenu(); exitBlackboard(); break;
+  }
 });
 
 // 抽屉内部：模式 tab / 卡片折叠 / 背景色 / 无边开关 / 展台控制，全部委托到容器。
@@ -2978,8 +2966,8 @@ bbStageCam.addEventListener("change", () => {
 // 【作为截图插入】展台当前帧 → 直接贴图，不框选、不落盘。
 // 本轮 grabStageFrame() 返回 null ⇒ toast 提示，不造假帧。
 bbInsertStage.addEventListener("click", async () => {
+  closeBbMoreMenu();
   closeBbPanel();
-  closeBbSaveMenu();
   const dataUrl = await grabStageFrame();
   if (!dataUrl) {
     showToast("展台后端未接入（com 摄像头服务待实现）");
@@ -2993,13 +2981,11 @@ setBbMode("board");
 document.body.dataset.borderless = borderlessBlackboard ? "on" : "off";
 document.body.dataset.pan = "0,0";
 
-// 点底栏以外的地方收起 ^ 菜单与设置抽屉；落笔（点在画布/图片上）同样会收。
+// 点「更多」入口以外的地方收起 flyout 菜单与设置抽屉；落笔（点在画布/图片上）同样会收。
 window.addEventListener("pointerdown", (e) => {
-  if (bbSaveMenu.classList.contains("on")) {
-    if (!bbSaveGroup.contains(e.target)) closeBbSaveMenu();
-  }
-  if (bbPanel.classList.contains("on")) {
-    if (!bbPanel.contains(e.target) && !bbSettings.contains(e.target)) closeBbPanel();
+  if (bbMoreMenu.classList.contains("on") && !bbMoreWrap.contains(e.target)) closeBbMoreMenu();
+  if (bbPanel.classList.contains("on") && !bbPanel.contains(e.target) && !bbMoreWrap.contains(e.target)) {
+    closeBbPanel();
   }
 });
 

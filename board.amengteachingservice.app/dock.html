@@ -222,22 +222,16 @@
       pointer-events: none;
     }
 
-    /* 主工具按钮：图标在上、文字在下。
-       四态齐全（Rest / Hover / Pressed / Selected），
-       选中态只是把画笔换成主题色那三支，其余结构不变。 */
+    /* 主工具按钮：极简纯图标（12-18 口径：删掉图标下方文字，只留图标）。
+       选中态**不再整块实填**——只在按钮底部画一条短色条，
+       色条颜色沿用「色块规则」：笔跟随当前笔色（--tool-active），其余用主题色。 */
     .tool {
+      position: relative;
       width: var(--ctl-size);
       height: var(--ctl-size);
       display: flex;
-      flex-direction: column;
       align-items: center;
       justify-content: center;
-      /* 🔴 gap 必须跟着 --ui-scale 缩（2026-10-17 修「≤75% 时按钮里的字换行」）。
-         原来写死 4px：图标 + 文字 + 上下 gap 的总高在缩小时仍逼近甚至超过
-         var(--ctl-size)（= 44px×scale）⇒ column 方向的文本被迫折行，
-         「选择」变成上下两个字，整条工具栏跟着变形。 */
-      gap: calc(4px * var(--ui-scale));
-      /* 尺寸由 --ctl-size 决定，不许被内容（文字）撑变形 */
       flex: none;
       overflow: hidden;
       border-radius: var(--radius-control);
@@ -245,32 +239,25 @@
       color: var(--fg-secondary);
     }
     .tool svg { width: var(--bar-icon); height: var(--bar-icon); flex: none; }
-    /* 🔴 字号跟着缩放 + 锁行：原来 11px 是写死的，缩到 75% 时按钮变窄而字号没变，
-       文字放不下就折行（用户实机截图：「选择」竖排）。 */
-    .tool span {
-      font-size: calc(11px * var(--ui-scale));
-      line-height: 1;
-      white-space: nowrap;
-      flex: none;
-    }
     .tool:hover { background: var(--fill-hover); color: var(--fg); }
     .tool:active { background: var(--fill-press); transform: scale(var(--press-scale)); }
-    .tool.on {
-      background: var(--fill-selected);
-      color: var(--fg-selected);
-      box-shadow: inset 0 1px 0 var(--highlight);
+    /* 选中态：不填色块，底部短色条（默认主题色） */
+    .tool.on { background: var(--fill-rest); color: var(--fg); }
+    .tool.on::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      bottom: calc(6px * var(--ui-scale));
+      width: calc(16px * var(--ui-scale));
+      height: calc(3px * var(--ui-scale));
+      border-radius: 2px;
+      transform: translateX(-50%);
+      background: var(--accent);
     }
-    .tool.on:hover { background: var(--fill-selected-hover); }
-    .tool.on:active { background: var(--fill-selected-press); }
-    /* ⑪ 工具栏跟随笔色：只有「笔」工具的选中块跟随当前笔色（一眼看出墨色）。
-       「橡皮」选中块保持全局主题色（A萌菌 09-25：橡皮不跟笔色，跟全局主题色）。
-       其余工具（选择 / 撤销等）也保持主题色选中态。玻璃层保持中性。 */
-    .tool.on[data-tool="pen"] {
-      background: var(--tool-active);
-      color: var(--tool-active-fg);
-    }
-    .tool.on[data-tool="pen"]:hover { background: var(--tool-active-hover); }
-    .tool.on[data-tool="pen"]:active { background: var(--tool-active-press); }
+    .tool.on:hover { background: var(--fill-hover); }
+    .tool.on:active { background: var(--fill-press); }
+    /* ⑪ 色块规则：只有「笔」的指示条跟随当前笔色；橡皮 / 选择 / 撤销等用主题色。 */
+    .tool.on[data-tool="pen"]::after { background: var(--tool-active); }
 
     .sep { width: 0.5px; height: var(--sep-h); background: var(--stroke-control); margin: 0 4px; }
 
@@ -377,6 +364,11 @@
     #stack.bottom-mode #dock { justify-content: center; }
     #stack.bottom-mode .tool[data-tool="more"] { display: none; }
     #stack.bottom-mode #more { display: none; }
+    /* 🔴 12-18 黑板模式真贴底：底部模式去掉 #stack 的 14px 外边距（原先窗口虽已贴底，
+       但 #stack 还 bottom:14px + 窗口高多算 GUTTER ⇒ 条底下肉眼可见 14px 悬空）。
+       悬浮球隐藏后 #bar 右端也不再预留球位，左右对称才真正居中。 */
+    #stack.bottom-mode { right: 0; bottom: 0; }
+    #stack.bottom-mode #bar { padding-right: 4px; }
     /* 底部模式：悬浮球不粘工具栏，直接隐藏（球的临时 50% 状态仍由 --orb-scale 记着） */
     #stack.orb-hidden #orb { display: none; }
 
@@ -813,25 +805,20 @@
 
     <div id="dock">
       <div id="bar">
-        <button class="tool" data-tool="select">
+        <button class="tool" data-tool="select" type="button" title="选择" aria-label="选择">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 12.586 19 19" /><path d="M3.688 3.037a.497.497 0 0 0-.651.651l6.5 15.999a.501.501 0 0 0 .947-.062l1.569-6.083a2 2 0 0 1 1.448-1.479l6.124-1.579a.5.5 0 0 0 .063-.947z" /></svg>
-          <span>选择</span>
         </button>
-        <button class="tool" data-tool="pen">
+        <button class="tool" data-tool="pen" type="button" title="笔" aria-label="笔">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /><path d="m15 5 4 4" /></svg>
-          <span>笔</span>
         </button>
-        <button class="tool" data-tool="eraser">
+        <button class="tool" data-tool="eraser" type="button" title="橡皮" aria-label="橡皮">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" /><path d="M22 21H7" /><path d="m5 11 9 9" /></svg>
-          <span>橡皮</span>
         </button>
-        <button class="tool" data-tool="undo">
+        <button class="tool" data-tool="undo" type="button" title="撤销" aria-label="撤销">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" /></svg>
-          <span>撤销</span>
         </button>
-        <button class="tool" data-tool="redo">
+        <button class="tool" data-tool="redo" type="button" title="重做" aria-label="重做">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" /></svg>
-          <span>重做</span>
         </button>
         <div class="sep"></div>
         <!-- 退出放映：**仅 PPT 放映态显示**（见 dock.js 的 syncPptExitBtn）。
@@ -839,17 +826,15 @@
              「隐藏工具栏」设置或置底策略挪走，用户未必找得到小窗。
              `ppt-exit` 后端早就实现了，此前前端一处都没发过 ——
              等于改之前根本没有退出放映的入口。 -->
-        <button class="tool ppt-only" id="pptExit" type="button" title="退出放映">
+        <button class="tool ppt-only" id="pptExit" type="button" title="退出放映" aria-label="退出放映">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
             <path d="m16 17 5-5-5-5" /><path d="M21 12H9" />
           </svg>
-          <span>退出演示</span>
         </button>
-        <button class="tool" data-tool="more">
+        <button class="tool" data-tool="more" type="button" title="更多" aria-label="更多">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="1.6" fill="currentColor" /><circle cx="12" cy="12" r="1.6" fill="currentColor" /><circle cx="19" cy="12" r="1.6" fill="currentColor" /></svg>
-          <span>更多</span>
         </button>
       </div>
 

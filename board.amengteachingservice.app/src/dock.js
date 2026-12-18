@@ -515,8 +515,11 @@ function syncHole() {
 function fitToContent(delay = 20, pin = null) {
   clearTimeout(sizeTimer);
   sizeTimer = setTimeout(() => {
-    const width = stack.offsetWidth + GUTTER;
-    const height = stack.offsetHeight + GUTTER;
+    // 🔴 12-18 黑板模式真贴底：底部模式下 #stack 死贴窗口边（CSS bottom:0/right:0），
+    //    窗口尺寸不再 + GUTTER，否则窗口底边在屏幕底、条底下仍悬 14px。
+    const g = bottomMode ? 0 : GUTTER;
+    const width = stack.offsetWidth + g;
+    const height = stack.offsetHeight + g;
     invoke("fit_dock", {
       width,
       height,

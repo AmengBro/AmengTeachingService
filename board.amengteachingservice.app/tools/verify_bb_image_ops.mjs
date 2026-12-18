@@ -44,8 +44,8 @@ t("A4  复制按钮 data-act=copy", hasHtml(/data-act="copy"/));
 t("A5  🔴 置顶按钮保留（手动置顶；上一轮误删已恢复）", hasHtml(/data-act="front"/));
 t("A6  确认删除 data-act=confirm-delete", hasHtml(/data-act="confirm-delete"/));
 t("A7  取消删除 data-act=cancel-delete", hasHtml(/data-act="cancel-delete"/));
-t("A8  .bbTbBtn 与 #bbExit/#bbSave 共用同一视觉基类",
-  hasHtml(/#bbExit,\s*#bbSave,\s*\.bbTbBtn\s*\{/));
+t("A8  12-18 折叠后：.bbTbBtn 留给浮条按钮，底栏菜单用 .bbMenuItem",
+  hasHtml(/\.bbTbBtn\s*\{/) && hasHtml(/\.bbMenuItem\s*\{/));
 t("A9  .bbTbBtn 共用焦点环", hasHtml(/\.bbTbBtn:focus-visible/));
 t("A10 操作条 z-index=8（压住 #ink 才能直接收 click）",
   hasHtml(new RegExp('#bbToolbar\\s*\\{[\\s\\S]{0,300}?z-index:\\s*8')));
@@ -55,25 +55,25 @@ t("A12 确认态隐藏常规两按钮", hasHtml(/#bbToolbar\[data-confirm="1"\] 
 t("A13 确认态显示确认行", hasHtml(/#bbToolbar\[data-confirm="1"\] \.bbTbConfirm \{ display: flex; \}/));
 t("A14 图标是内联 SVG，不用 emoji（浮条 2 + 底栏 2）",
   (html.match(/<svg viewBox="0 0 24 24"/g) || []).length >= 4);
-t("A15 层级注释记下底栏容器 z=8 与 ^ 菜单 z=9",
-  hasHtml(/#bbToolbar\/#bbBarLeft\/#bbBarRight\(8\)/) && hasHtml(/#bbSaveMenu\(9\)/));
-t("A16 摆位交给左右容器，按钮基类不写死 position/display",
-  /#bbBarLeft,\s*#bbBarRight\s*\{[\s\S]{0,240}?position: absolute;[\s\S]{0,120}?display: none;[\s\S]{0,80}?z-index: 8;/.test(html)
-  && !/#bbExit,\s*#bbSave\s*\{\s*position: absolute;/.test(html));
+t("A15 层级注释记下折叠容器 z=8 与 flyout/抽屉 z=9",
+  hasHtml(/#bbToolbar\/#bbMoreWrap\(8\)/) && hasHtml(/#bbMoreMenu\(9\)\/#bbPanel\(9\)/));
+t("A16 摆位交给 #bbMoreWrap（absolute + display:none + z-index:8），按钮基类不写死 position",
+  /#bbMoreWrap\s*\{[\s\S]{0,200}?position: absolute;[\s\S]{0,200}?z-index: 8;[\s\S]{0,120}?display: none;/.test(html)
+  && !/#bbMoreBtn,\s*\.bbMenuItem\s*\{\s*position: absolute;/.test(html));
 
 console.log("== A2. 底栏 UI：与 dock 工具栏同款风格（11-14 A萌菌口径）==");
 t("A17 ink.html 有对齐 dock 的设计令牌块", hasHtml(/--accent:\s*#1D9E75;/));
 t("A18 主题色与 dock.html 逐字一致",
   /--accent:\s*#1D9E75;/.test(html) && /--accent:\s*#1D9E75;/.test(dock));
-const bbBase = (html.match(/#bbExit,\s*#bbSave,\s*\.bbTbBtn\s*\{[\s\S]*?\}/) || [""])[0];
+const bbBase = (html.match(/\.bbTbBtn\s*\{[\s\S]*?\}/) || [""])[0];
 t("A19 按钮基类用浅色亚克力 var(--surface)，不再是深灰方块",
   /background:\s*var\(--surface\)/.test(bbBase) && !/rgba\(28, 28, 30/.test(bbBase));
 t("A20 44px 热区基准与 dock 的 --ctl-size 同源",
   hasHtml(/--ctl-size:\s*44px;/) && /--ctl-size:\s*calc\(44px \* var\(--ui-scale\)\)/.test(dock));
 t("A21 焦点环用主题色（dock --focus-color 同源）",
   hasHtml(/outline:\s*2px solid var\(--accent\)/));
-t("A22 #bbSave/^ 用工具栏选中态画笔（主题色实填 + 反白）",
-  /#bbSave,\s*#bbSaveMore\s*\{[\s\S]{0,200}?background:\s*var\(--accent\)[\s\S]{0,120}?color:\s*var\(--on-accent\)/.test(html));
+t("A22 #bbMoreBtn（左下角「更多」）用强调色实填 + 反白",
+  /#bbMoreBtn\s*\{[\s\S]{0,600}?background:\s*var\(--accent\)[\s\S]{0,120}?color:\s*var\(--on-accent\)/.test(html));
 t("A23 浮条容器也是浅色亚克力 + blur，不再是深色块",
   /#bbToolbar\s*\{[\s\S]{0,500}?background:\s*var\(--surface\)[\s\S]{0,200}?backdrop-filter:\s*blur/.test(html)
   && !/background:\s*rgba\(20, 20, 22/.test(html));
@@ -118,44 +118,46 @@ t("B24 浮条「置于顶层」有点击分支，且只作用于选中图",
 t("B25 确认删除才真删", has(/deleteBbImage\(bbSelected\)/));
 t("B26 🔴 startBbDrag 不再点中即自动置顶（issue #2）",
   !/function startBbDrag\(item, e\)[\s\S]{0,300}?bringBbImageToFront\(item\)/.test(js));
-t("B27 底栏整条显隐走 setBbBarVisible（容器 class，不再逐个按钮设 display）",
+t("B27 底栏整条显隐走 setBbBarVisible（12-18 折叠后切 #bbMoreWrap 的 .on）",
   has(/setBbBarVisible\(true\)/) && has(/setBbBarVisible\(false\)/)
-  && /bbBarLeft\.classList\.toggle\("on", on\)[\s\S]{0,140}?bbBarRight\.classList\.toggle\("on", on\)/.test(js));
+  && /bbMoreWrap\.classList\.toggle\("on", on\)/.test(js));
 t("B28 没有残留 display=\"block\" 显隐", !has(/bb(Exit|Save)\.style\.display = "block"/));
 t("B29 enterBlackboard 显示底栏、exitBlackboard 收起",
   /function enterBlackboard[\s\S]{0,1400}?setBbBarVisible\(true\)/.test(js)
   && /function exitBlackboard[\s\S]{0,1400}?setBbBarVisible\(false\)/.test(js));
 
-console.log("== C. 底栏通栏：三个新按钮 + ^ 保存方式（11-14 口径） ==");
+console.log("== C. 12-18 底栏折叠：左下角「更多」+ flyout 菜单（原左右通栏被收起） ==");
 const dockJs = fs.readFileSync(path.join(APP, "src/dock.js"), "utf8");
-t("C1  左右两个容器存在", hasHtml(/<div id="bbBarLeft">/) && hasHtml(/<div id="bbBarRight">/));
+t("C1  折叠容器 #bbMoreWrap + 入口按钮 #bbMoreBtn + flyout #bbMoreMenu 存在",
+  hasHtml(/<div id="bbMoreWrap">/) && hasHtml(/<button id="bbMoreBtn"/) && hasHtml(/<div id="bbMoreMenu"/));
 // 用 DOM 顺序断言，避免被内联 SVG 的长度撑爆正则范围
-t("C2  左组＝【退出】【添加新截图】",
-  html.indexOf('id="bbBarLeft"') < html.indexOf('id="bbExit"')
-  && html.indexOf('id="bbExit"') < html.indexOf('id="bbAddShot"')
-  && html.indexOf('id="bbAddShot"') < html.indexOf('id="bbBarRight"'));
-t("C3  右组＝【保存笔迹 | ^】【黑板设置】",
-  html.indexOf('id="bbBarRight"') < html.indexOf('id="bbSave"')
-  && html.indexOf('id="bbSave"') < html.indexOf('id="bbSaveMore"')
-  && html.indexOf('id="bbSaveMore"') < html.indexOf('id="bbSettings"')
-  && html.indexOf('id="bbSettings"') < html.indexOf('id="hud"'));
-t("C4  ^ 的 aria-controls / aria-expanded 指向菜单",
-  hasHtml(/id="bbSaveMore"[^>]*aria-controls="bbSaveMenu"[^>]*aria-expanded="false"/));
-t("C5  ^ 菜单两项都是保存方式（不是通用更多）",
+t("C2  菜单顺序：保存笔迹 → 仅笔迹/截图保存 → 添加新截图 → 作为截图插入 → 退出 → 黑板设置",
+  html.indexOf('id="bbSave"') < html.indexOf('data-save="ink-only"')
+  && html.indexOf('data-save="ink-only"') < html.indexOf('data-save="screenshot"')
+  && html.indexOf('data-save="screenshot"') < html.indexOf('id="bbAddShot"')
+  && html.indexOf('id="bbAddShot"') < html.indexOf('id="bbInsertStage"')
+  && html.indexOf('id="bbInsertStage"') < html.indexOf('id="bbExit"')
+  && html.indexOf('id="bbExit"') < html.indexOf('id="bbSettings"')
+  && html.indexOf('id="bbSettings"') < html.indexOf('id="bbPanel"'));
+t("C3  入口按钮 #bbMoreBtn 在菜单之后、#bbPanel 之前",
+  html.indexOf('id="bbMoreMenu"') < html.indexOf('id="bbMoreBtn"')
+  && html.indexOf('id="bbMoreBtn"') < html.indexOf('id="bbPanel"'));
+t("C4  #bbMoreBtn 的 aria-haspopup / aria-controls / aria-expanded 指向菜单",
+  hasHtml(/id="bbMoreBtn"[^>]*aria-haspopup="menu"[^>]*aria-controls="bbMoreMenu"[^>]*aria-expanded="false"/));
+t("C5  保存方式两项在菜单里（data-save）",
   hasHtml(/data-save="ink-only"/) && hasHtml(/data-save="screenshot"/));
 t("C6  菜单文案与用户口径一致",
   hasHtml(/保存笔迹\(不包含图片\)/) && hasHtml(/>截图保存</));
-t("C7  中间留空：两组只设 left/right，不铺满整行",
-  hasHtml(/#bbBarLeft \{ left: 18px; \}/) && hasHtml(/#bbBarRight \{ right: 18px; \}/)
-  && !/#bbBar(Left|Right)[^}]*width:\s*100/.test(html));
-t("C8  ^ 菜单向上弹、z=9（不压工具栏也不被底栏盖住）",
-  hasHtml(/bottom: calc\(100% \+ 10px\)/) && hasHtml(/z-index: 9;/));
-t("C9  所有底栏按钮共用 .bbTbBtn 基类 + .bbBarBtn 胶囊（11-15 展台 +1；12-14 抓手 -1 ⇒ 6）",
-  (html.match(/class="bbTbBtn bbBarBtn"/g) || []).length === 6);
-t("C10 新按钮全是内联 SVG 图标，不用 emoji",
+t("C7  12-18「更多」真贴边：wrapper left:0 bottom:0（无外边距）",
+  hasHtml(/#bbMoreWrap\s*\{[\s\S]{0,160}?left: 0;[\s\S]{0,80}?bottom: 0;/));
+t("C8  flyout 菜单向上弹、z=9（不压工具栏也不被入口盖住）",
+  hasHtml(/#bbMoreMenu\s*\{[\s\S]{0,260}?bottom: calc\(100% \+ 8px\);[\s\S]{0,420}?z-index: 9;/));
+t("C9  折叠后不再有 .bbTbBtn.bbBarBtn 胶囊；菜单条目改用 .bbMenuItem（≥7 项）",
+  !/class="bbTbBtn bbBarBtn"/.test(html) && (html.match(/class="bbMenuItem/g) || []).length >= 7);
+t("C10 菜单条目 / 更多按钮全是内联 SVG 图标，不用 emoji",
   /<button id="bbAddShot"[\s\S]{0,260}?<svg/.test(html)
-  && /<button id="bbSettings"[\s\S]{0,260}?<svg/.test(html)
-  && /<button id="bbSaveMore"[\s\S]{0,260}?<svg/.test(html));
+  && /<button id="bbSettings"[\s\S]{0,300}?<svg/.test(html)
+  && /<button id="bbMoreBtn"[\s\S]{0,260}?<svg/.test(html));
 t("C11 dock「更多」面板已删「AI 面板」「退出」两张卡片",
   !/data-action="ai"/.test(dock) && !/data-action="quit"/.test(dock));
 t("C12 dock.js 不再有这两个 case",
@@ -164,16 +166,16 @@ t("C13 dock.html 注释写明「只删入口、命令保留」", /open_ai_window
 const rust = fs.readFileSync(path.join(APP, "src-tauri/src/lib.rs"), "utf8");
 t("C14 open_ai_window / quit_app 在 Rust 侧仍注册",
   /fn open_ai_window\(/.test(rust) && /fn quit_app\(/.test(rust));
-t("C15 【添加新截图】接已有「框选→插入」链路",
-  /bbAddShot\.addEventListener\("click"[\s\S]{0,180}?beginCapture\("shot"\)/.test(js));
-t("C16 【保存笔迹】主按钮＝合成含图片",
-  /bbSave\.addEventListener\("click"[\s\S]{0,180}?saveBlackboard\(true\)/.test(js));
-t("C17 ^ → 不含图片 / 截图保存 分别接线",
+t("C15 【添加新截图】接已有「框选→插入」链路（菜单委托）",
+  /case "bbAddShot": closeBbMoreMenu\(\); beginCapture\("shot"\); break;/.test(js));
+t("C16 【保存笔迹】主项＝合成含图片",
+  /case "bbSave": closeBbMoreMenu\(\); saveBlackboard\(true\); break;/.test(js));
+t("C17 保存方式 → 不含图片 / 截图保存 分别接线",
   /dataset\.save === "ink-only"[\s\S]{0,120}?saveBlackboard\(false\)/.test(js)
   && /dataset\.save === "screenshot"[\s\S]{0,120}?saveBlackboardScreenshot\(\)/.test(js));
-t("C18 【黑板设置】改成展开卡片抽屉（不再跳独立设置窗口）",
-  /bbSettings\.addEventListener\("click"[\s\S]{0,220}?toggleBbPanel\(\)/.test(js)
-  && /function toggleBbPanel[\s\S]{0,320}?closeBbSaveMenu\(\)/.test(js)
+t("C18 【黑板设置】菜单项展开卡片抽屉（不再跳独立设置窗口）",
+  /case "bbSettings": closeBbMoreMenu\(\); toggleBbPanel\(\); break;/.test(js)
+  && /function toggleBbPanel[\s\S]{0,320}?closeBbMoreMenu\(\)/.test(js)
   && !/open_settings_window/.test(js));
 t("C19 compositeBlackboard 支持 withImages 开关",
   has(/function compositeBlackboard\(withImages = true\)/)
@@ -188,13 +190,11 @@ t("C22 截图保存直接落电脑屏帧，不叠 canvas",
 t("C23 框选抓帧前藏底栏、finishCapture 还原（按钮不入镜）",
   /function beginCapture[\s\S]{0,2000}?if \(blackboard\) setBbBarVisible\(false\)/.test(js)
   && /function finishCapture[\s\S]{0,800}?if \(blackboard\) setBbBarVisible\(true\)/.test(js));
-t("C24 点外部 / Esc 收起 ^ 菜单",
-  /window\.addEventListener\("pointerdown"[\s\S]{0,260}?bbSaveGroup\.contains\(e\.target\)[\s\S]{0,120}?closeBbSaveMenu\(\)/.test(js)
-  && /e\.key === "Escape"\) closeBbSaveMenu\(\)/.test(js));
-t("C25 底栏胶囊必须用双类选择器（防被后面的 .bbTbBtn 反向刷成透明块）",
-  hasHtml(/\.bbTbBtn\.bbBarBtn\s*\{[\s\S]{0,420}?background:\s*var\(--surface\)/)
-  && hasHtml(/\.bbTbBtn\.bbBarBtn:hover/)
-  && !/\n\s*\.bbBarBtn\s*\{/.test(html));
+t("C24 点外部 / Esc 收起 flyout 菜单",
+  /window\.addEventListener\("pointerdown"[\s\S]{0,260}?!bbMoreWrap\.contains\(e\.target\)\) closeBbMoreMenu\(\)/.test(js)
+  && /e\.key === "Escape"\) closeBbMoreMenu\(\)/.test(js));
+t("C25 折叠后没有残留 .bbBarBtn 胶囊规则；.bbMenuItem / #bbMoreBtn 独立成一套",
+  !/\.bbBarBtn/.test(html) && hasHtml(/\.bbMenuItem\s*\{/) && hasHtml(/#bbMoreBtn\s*\{/));
 
 console.log("== E. 11-14 issue #1 / #2 / #3 ==");
 t("E1  setThrough 同步记账 throughOn（在第一个 await 之前）",
@@ -258,15 +258,15 @@ t("F8  摄像头只有一个「未接入」占位，不伪造设备名",
 t("F9  面板控件热区沿用 --ctl-size（300% 缩放不另造小按钮）",
   /\.bbSeg button \{[\s\S]{0,500}?min-height:\s*var\(--ctl-size\)/.test(html)
   && /\.bbPanelBtn \{[\s\S]{0,500}?min-height:\s*var\(--ctl-size\)/.test(html));
-t("F10 【作为截图插入】紧跟【添加新截图】、同款双类胶囊",
+t("F10 【作为截图插入】紧跟【添加新截图】、同为菜单条目",
   html.indexOf('id="bbAddShot"') < html.indexOf('id="bbInsertStage"')
-  && html.indexOf('id="bbInsertStage"') < html.indexOf('id="bbBarRight"')
-  && /<button id="bbInsertStage" class="bbTbBtn bbBarBtn"/.test(html));
+  && html.indexOf('id="bbInsertStage"') < html.indexOf('id="bbExit"')
+  && /<button id="bbInsertStage" class="bbMenuItem"/.test(html));
 t("F11 只有展台模式才显示该按钮",
   hasHtml(/#bbInsertStage \{ display: none; \}/)
-  && hasHtml(/body\[data-bb-mode="stage"\] #bbInsertStage \{ display: inline-flex; \}/));
-t("F12 抓屏透视把抽屉一起藏（不焊进选区底图）",
-  hasHtml(/body\.bbPeek #bbPanel,/)
+  && hasHtml(/body\[data-bb-mode="stage"\] #bbInsertStage \{ display: flex; \}/));
+t("F12 抓屏透视把折叠入口一起藏（不焊进选区底图）",
+  hasHtml(/body\.bbPeek #bbMoreWrap,/)
   && /function setBbBarVisible[\s\S]{0,300}?closeBbPanel\(\)/.test(js));
 t("F13 底色唯一来源 bbBgColor：屏幕与合成落盘都读它",
   !/const BB_BG =/.test(js) && /bbBg\.style\.background = bbBgColor/.test(js)
@@ -285,9 +285,9 @@ t("F16 设置走 save_settings 补丁；广播只认自己那两个键",
   /invoke\("save_settings", \{ json: JSON\.stringify\(patch\) \}\)/.test(js)
   && /typeof s\.bbBgColor === "string"[\s\S]{0,140}?setBbBgColor\(s\.bbBgColor\)/.test(js)
   && /typeof s\.borderlessBlackboard === "boolean"[\s\S]{0,180}?setBorderlessBlackboard\(s\.borderlessBlackboard, false\)/.test(js));
-t("F17 ^ 菜单与抽屉互斥（三个方向都钉住）",
-  /function toggleBbSaveMenu[\s\S]{0,240}?if \(on\) closeBbPanel\(\)/.test(js)
-  && /function toggleBbPanel[\s\S]{0,240}?if \(on\) closeBbSaveMenu\(\)/.test(js)
+t("F17 flyout 菜单与抽屉互斥（三个方向都钉住）",
+  /function toggleBbMoreMenu[\s\S]{0,240}?if \(on\) closeBbPanel\(\)/.test(js)
+  && /function toggleBbPanel[\s\S]{0,240}?if \(on\) closeBbMoreMenu\(\)/.test(js)
   && /function setBbBarVisible[\s\S]{0,300}?closeBbPanel\(\)/.test(js));
 t("F18 点外部 / Esc 收抽屉（Esc 仍先收 ^ 菜单）",
   /window\.addEventListener\("pointerdown"[\s\S]{0,600}?bbPanel\.contains\(e\.target\)[\s\S]{0,160}?closeBbPanel\(\)/.test(js)
@@ -326,10 +326,10 @@ t("G7  无边模式放开夹屏（拖拽 / 缩放 / resize 护栏都认 panEnabl
   /function clampBbEl\(el\) \{\s*if \(panEnabled\(\)\) return;/.test(js)
   && /if \(!panEnabled\(\)\) \{\s*if \(l < 0\) l = 0;/.test(js)
   && (js.match(/panEnabled\(\) \? /g) || []).length >= 3);
-t("G8  12-14 抓手按钮已删（并入选择工具），.on 高亮样式保留给其它开关",
+t("G8  12-14 抓手按钮已删（并入选择工具）；12-18 胶囊高亮规则一并移除",
   !/id="bbPanBtn"/.test(html)
   && !/#bbPanBtn \{/.test(html)
-  && /\.bbTbBtn\.bbBarBtn\.on \{/.test(html));
+  && !/\.bbTbBtn\.bbBarBtn\.on/.test(html));
 t("G9  12-14 选择工具单指空白平移：singleSelectBlank + tapDeselect + 轻点取消",
   /const singleSelectBlank =[\s\S]{0,200}?n === 1 && tool === "select"/.test(js)
   && /tapDeselect: singleSelectBlank/.test(js)
@@ -375,10 +375,10 @@ t("G21 底色铺视口不随内容走；缩放走 setTransform 而非 ctx.scale�
   !/#bbBg\s*\{[\s\S]{0,240}?transform/.test(html)
   && !/ctx\.scale\(/.test(js)
   && !/BB_CANVAS_MAX/.test(js));
-t("G22 本轮仍不接摄像头、不改 ^ 保存语义（三项保存入口原样）",
+t("G22 仍不接摄像头；三项保存语义原样（折叠进菜单后由委托分发）",
   !/getUserMedia|enumerateDevices|<video/.test(js)
-  && /if \(btn\.dataset\.save === "ink-only"\) saveBlackboard\(false\)/.test(js)
-  && /else if \(btn\.dataset\.save === "screenshot"\) saveBlackboardScreenshot\(\)/.test(js));
+  && /btn\.dataset\.save === "ink-only"\) \{ closeBbMoreMenu\(\); saveBlackboard\(false\); return; \}/.test(js)
+  && /btn\.dataset\.save === "screenshot"\) \{ closeBbMoreMenu\(\); saveBlackboardScreenshot\(\); return; \}/.test(js));
 
 console.log("== H. 11-23 bugfix：大橡皮恢复 + 两指捏合缩放 ==");
 t("H1  🔴 大橡皮根因：多指落下**先判手掌**，命中即进 enterPalmEraser 且不进平移",

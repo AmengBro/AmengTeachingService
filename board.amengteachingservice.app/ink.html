@@ -32,9 +32,10 @@
     /* ── 黑板模式（截图「插入」自动进入）─────────────────────────
        层级：DOM 顺序 + 显式 z-index 一起守：
          #bg(0) < #bbBg(0，DOM 在后) < #bbLayer(1，DOM 在 #ink 前) < #ink(1)
-         < #eraserCursor(4) < #bbToolbar/#bbBarLeft/#bbBarRight(8) < #bbSaveMenu(9)/#bbPanel(9)
+         < #eraserCursor(4) < #bbToolbar/#bbMoreWrap(8) < #bbMoreMenu(9)/#bbPanel(9)
          < #captureOverlay(10)
-       #bbSaveMenu 与 #bbPanel 同层且由 JS 保证互斥，不会互压。
+       12-18 底栏折叠：#bbMoreWrap（含「更多」按钮 + flyout 菜单 + 设置抽屉）在 z=8，
+       #bbMoreMenu 与 #bbPanel 同层(z=9)且由 JS 保证互斥，不会互压。
        背景色只有一个来源：ink.js 的 bbBgColor（这里不写死颜色，由 JS 落到
        元素上），避免「合成落盘用的颜色」与「屏幕上看到的颜色」出现两份。 */
     #bbBg {
@@ -113,7 +114,7 @@
     body.bbPeek #bbToolbar,
     body.bbPeek #bbHandles,
     body.bbPeek #eraserCursor,
-    body.bbPeek #bbPanel,
+    body.bbPeek #bbMoreWrap,
     body.bbPeek #freezeTag { visibility: hidden !important; }
 
     /* ── 设计令牌（与 dock.html :root 逐项对齐）────────────────────
@@ -147,11 +148,9 @@
 
     /* 黑板底栏所有按钮都放在批注层**自己的 DOM** 里——这层是透明的全屏覆盖层，
        按钮跟着它一起走；合成式保存（不抓屏）天然不会把按钮拍进图里。 */
-    /* 按钮视觉基类：底栏按钮与选中图操作条**共用一套**，圆角 / 描边 / 配色 /
-       焦点环 / 触摸热区（44px，与 dock .tool 的 --ctl-size 一致）完全相同。
+    /* 按钮视觉基类：选中图操作条（#bbToolbar）用的按钮。
+       圆角 / 描边 / 配色 / 焦点环 / 触摸热区（44px，与 dock .tool 的 --ctl-size 一致）。
        position / display / z-index 属于「摆位」，不进基类。 */
-    #bbExit,
-    #bbSave,
     .bbTbBtn {
       appearance: none;
       -webkit-tap-highlight-color: transparent;
@@ -178,71 +177,55 @@
         color var(--fast) var(--ease),
         transform var(--fast) var(--ease);
     }
-    .bbTbBtn.bbBarBtn svg { width: var(--bar-icon); height: var(--bar-icon); flex: none; display: block; }
 
-    /* ── 黑板底栏通栏（11-14 A萌菌口径）──────────────────────────
-       【退出】【添加新截图】  …中间留给 dock 工具栏…  【保存笔迹 | ^】【黑板设置】
-       左右两组都在 ink **自己的 DOM** 里，中间整段不占宽 —— dock 是独立窗口，
-       它自己贴底居中；ink 若在这里放任何东西都会和工具栏叠上。
+    /* ── 12-18 黑板底栏折叠（A萌菌口径）────────────────────────────
+       原来左右两组通栏（退出 / 添加新截图 / 保存笔迹|^ / 黑板设置）全部折叠进
+       左下角贴边的一个强调色圆角矩形按钮「☰ 更多」；点它向上弹 flyout 菜单
+       （WinUI 风格）：保存笔迹（含两种保存方式）/ 添加新截图 / 退出 / 黑板设置。
        容器 z-index=8（与 #bbToolbar 同层），压在 #ink(1) 之上才能直接收 click。 */
-    #bbBarLeft,
-    #bbBarRight {
+    #bbMoreWrap {
       position: absolute;
-      bottom: 18px;
-      display: none;
+      left: 0;
+      bottom: 0;
       z-index: 8;
+      display: none;
+    }
+    #bbMoreWrap.on { display: block; }
+
+    /* 入口按钮：**真贴边**（无外边距、顶死左下角）+ 强调色实填圆角矩形 + 白字 */
+    #bbMoreBtn {
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+      display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 8px;
-    }
-    #bbBarLeft { left: 18px; }
-    #bbBarRight { right: 18px; }
-    #bbBarLeft.on,
-    #bbBarRight.on { display: flex; }
-
-    /* 底栏按钮继承 .bbTbBtn 那套基类，再覆盖回「白色胶囊」外观。
-       .bbTbBtn 是给浮条用的透明次级按钮，两种形态不能共用同一支画笔。
-       🔴 选择器必须写成 .bbTbBtn.bbBarBtn（双类）：单类 .bbBarBtn 与后面定义的
-          .bbTbBtn 同特异性，会被后者反过来刷回「透明 + 4px 圆角 + 次级字色」。 */
-    .bbTbBtn.bbBarBtn {
-      min-width: 0;
-      padding: 0 16px;
-      border-color: var(--stroke-control);
-      border-radius: var(--radius-pill);
-      background: var(--surface);
-      color: var(--fg);
-      box-shadow: inset 0 1px 0 var(--highlight);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-    }
-    .bbTbBtn.bbBarBtn:hover { background: var(--surface-hover); color: var(--fg); }
-    .bbTbBtn.bbBarBtn:active { background: var(--surface-press); transform: scale(var(--press-scale)); }
-
-    /* 保存是主操作 ⇒ 用工具栏的「选中态」画笔（主题色实填 + 反白），
-       与 dock .tool.on 完全同源；^ 与主按钮同一支画笔，视觉上是一个 split button。 */
-    #bbSaveGroup { position: relative; display: inline-flex; align-items: center; gap: 4px; }
-    #bbSave,
-    #bbSaveMore {
+      min-height: var(--ctl-size);
+      padding: 0 18px;
+      border: 0.5px solid transparent;
+      border-radius: 8px;
       background: var(--accent);
-      border-color: transparent;
       color: var(--on-accent);
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
     }
-    #bbSave:hover,
-    #bbSaveMore:hover { background: var(--accent-hover); color: var(--on-accent); }
-    #bbSave:active,
-    #bbSaveMore:active { background: var(--accent-press); transform: scale(var(--press-scale)); }
-    #bbSaveMore { padding: 0 12px; }
-    #bbSaveMore svg { transition: transform var(--fast) var(--ease); }
-    #bbSaveMore.expanded svg { transform: rotate(180deg); }
+    #bbMoreBtn:hover { background: var(--accent-hover); }
+    #bbMoreBtn:active { background: var(--accent-press); transform: scale(var(--press-scale)); }
+    #bbMoreBtn svg { width: var(--bar-icon); height: var(--bar-icon); flex: none; display: block; }
 
-    /* ^ 展开的两种保存方式：向上弹，不遮工具栏（底栏本来就贴底）。 */
-    #bbSaveMenu {
+    /* 向上弹的 Flyout 菜单（从「更多」按钮朝上展开） */
+    #bbMoreMenu {
       position: absolute;
-      right: 0;
-      bottom: calc(100% + 10px);
+      left: 0;
+      bottom: calc(100% + 8px);
       display: none;
       flex-direction: column;
-      gap: 4px;
-      min-width: 100%;
+      gap: 2px;
+      min-width: 210px;
       padding: 6px;
       border: 0.5px solid var(--stroke-control);
       border-radius: 12px;
@@ -253,18 +236,45 @@
       z-index: 9;
       white-space: nowrap;
     }
-    #bbSaveMenu.on { display: flex; }
-    .bbMenuItem { justify-content: flex-start; width: 100%; }
+    #bbMoreMenu.on { display: flex; }
+    .bbMenuSep { height: 0.5px; margin: 4px 6px; background: var(--stroke-control); }
+
+    /* 菜单条目：44px 热区、图标左文字右（WinUI flyout 行） */
+    .bbMenuItem {
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: var(--ctl-size);
+      padding: 0 12px;
+      border: 0;
+      border-radius: var(--radius-control);
+      background: transparent;
+      color: var(--fg);
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1;
+      text-align: left;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background var(--fast) var(--ease);
+    }
+    .bbMenuItem:hover { background: var(--fill-hover); }
+    .bbMenuItem:active { background: var(--fill-press); }
+    .bbMenuItem svg { width: var(--bar-icon); height: var(--bar-icon); flex: none; display: block; color: var(--fg-secondary); }
+    /* 二级项（保存的另两种方式）：缩进与主项文字对齐 */
+    .bbMenuItem.bbSub { padding-left: 39px; }
 
     /* ── 黑板设置卡片抽屉（11-15）────────────────────────────────
-       锚在【黑板设置】上方、只在右组里摆位：右组本身就是 absolute，
-       不开黑板时父容器 display:none ⇒ 抽屉自然跟着藏好，不用另管一条显隐链。
-       z=9 与 ^ 菜单同层（两者由 JS 保证互斥），captureOverlay(10) 仍压在最上。
+       12-18 折叠后挂在 #bbMoreWrap 里：锚在「更多」按钮上方、与「更多」菜单
+       互斥（同为 z=9，JS 保证）；父容器 display:none 时自然跟着藏好。
        控件热区一律 44px：教室机 300% 缩放 + 20 点触控，别另造一套小按钮。 */
     #bbPanel {
       position: absolute;
-      right: 0;
-      bottom: calc(100% + 10px);
+      left: 0;
+      bottom: calc(100% + 8px);
       display: none;
       flex-direction: column;
       gap: 8px;
@@ -384,22 +394,14 @@
     #bbPanel button:focus-visible,
     #bbStageCam:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-    /* 【作为截图插入】只在展台模式出现；ID 选择器压过 .bbTbBtn 的 inline-flex，
-       再由 body 属性选择器把可见性放回来，底栏其它按钮一行都不用改。 */
+    /* 【作为截图插入】收进「更多」菜单后，只在展台模式显示
+       （ID 选择器压过 .bbMenuItem 的 display:flex）。 */
     #bbInsertStage { display: none; }
-    body[data-bb-mode="stage"] #bbInsertStage { display: inline-flex; }
-
-    /* .on 高亮与展台「冻结开关」同一套 accent 语义（12-14 抓手按钮已并入选择工具，
-       独立 #bbPanBtn 显隐规则移除，高亮样式仍给其它开关用）。 */
-    .bbTbBtn.bbBarBtn.on {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: var(--on-accent);
-    }
+    body[data-bb-mode="stage"] #bbInsertStage { display: flex; }
 
     /* 焦点环走 inset（外阴影一律不用，也无外扩）；颜色同 dock --focus-color */
-    #bbExit:focus-visible,
-    #bbSave:focus-visible,
+    #bbMoreBtn:focus-visible,
+    .bbMenuItem:focus-visible,
     .bbTbBtn:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: -2px;
@@ -677,48 +679,45 @@
     </div>
   </div>
 
-  <!-- 黑板底栏通栏（11-14 A萌菌口径）：
-       【退出】【添加新截图】 …中间空出来给 dock 工具栏… 【保存笔迹 | ^】【黑板设置】
-       两组都在 ink 窗口；按钮复用 .bbTbBtn 基类 + .bbBarBtn 白色胶囊外观，
-       与 dock .tool 同款（§1.3 硬约束）。^ 展开的是**保存方式**，不是通用「更多」。 -->
-  <div id="bbBarLeft">
-    <button id="bbExit" class="bbTbBtn bbBarBtn" type="button" title="退出黑板">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
-      <span>退出</span>
-    </button>
-    <button id="bbAddShot" class="bbTbBtn bbBarBtn" type="button" title="添加新截图">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><path d="M12 10v6M9 13h6"/></svg>
-      <span>添加新截图</span>
-    </button>
-    <!-- 展台模式专属：抓展台当前帧直接贴图。默认藏，靠 body[data-bb-mode] 显示。 -->
-    <button id="bbInsertStage" class="bbTbBtn bbBarBtn" type="button" title="作为截图插入（展台当前帧）">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M9 11l2-2 2 2 2-2"/></svg>
-      <span>作为截图插入</span>
-    </button>
-    <!-- 12-14 抓手已并入「选择」工具：无边模式下选「选择」后单指拖空白即平移画布，
-         不再有独立按钮。 -->
-  </div>
-  <div id="bbBarRight">
-    <div id="bbSaveGroup">
-      <button id="bbSave" class="bbTbBtn bbBarBtn" type="button" title="保存笔迹（含图片）">
+  <!-- 黑板底栏折叠（12-18 A萌菌口径）：
+       原来的左右通栏（退出 / 添加新截图 / 保存笔迹|^ / 黑板设置）全部折叠进
+       左下角**真贴边**的强调色圆角矩形「☰ 更多」按钮；点它向上弹 flyout 菜单。
+       菜单条目 44px 热区：保存笔迹（含两种备选方式）/ 添加新截图 / 退出 / 黑板设置；
+       展台模式多一行「作为截图插入」。 -->
+  <div id="bbMoreWrap">
+    <div id="bbMoreMenu" role="menu" aria-label="黑板更多操作">
+      <button id="bbSave" class="bbMenuItem" type="button" role="menuitem">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
         <span>保存笔迹</span>
       </button>
-      <button id="bbSaveMore" class="bbTbBtn bbBarBtn" type="button" title="更多保存方式" aria-label="更多保存方式" aria-controls="bbSaveMenu" aria-expanded="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>
+      <button class="bbMenuItem bbSub" type="button" role="menuitem" data-save="ink-only">保存笔迹(不包含图片)</button>
+      <button class="bbMenuItem bbSub" type="button" role="menuitem" data-save="screenshot">截图保存</button>
+      <button id="bbAddShot" class="bbMenuItem" type="button" role="menuitem">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><path d="M12 10v6M9 13h6"/></svg>
+        <span>添加新截图</span>
       </button>
-      <div id="bbSaveMenu">
-        <button class="bbTbBtn bbMenuItem" type="button" data-save="ink-only">保存笔迹(不包含图片)</button>
-        <button class="bbTbBtn bbMenuItem" type="button" data-save="screenshot">截图保存</button>
-      </div>
+      <button id="bbInsertStage" class="bbMenuItem" type="button" role="menuitem">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M9 11l2-2 2 2 2-2"/></svg>
+        <span>作为截图插入</span>
+      </button>
+      <div class="bbMenuSep" role="separator"></div>
+      <button id="bbExit" class="bbMenuItem" type="button" role="menuitem">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+        <span>退出</span>
+      </button>
+      <button id="bbSettings" class="bbMenuItem" type="button" role="menuitem" aria-controls="bbPanel" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 6 9.4a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 11 4.6V4.5a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16 6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 21.4 11H21.5a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        <span>黑板设置</span>
+      </button>
     </div>
-    <button id="bbSettings" class="bbTbBtn bbBarBtn" type="button" title="黑板设置" aria-controls="bbPanel" aria-expanded="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 6 9.4a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 11 4.6V4.5a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16 6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 21.4 11H21.5a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-      <span>黑板设置</span>
+    <button id="bbMoreBtn" type="button" title="更多黑板操作" aria-haspopup="menu" aria-controls="bbMoreMenu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <span>更多</span>
     </button>
 
     <!-- 黑板设置「卡片抽屉」（11-15 A萌菌口径）：黑板专属设置都收在这里，
-         不再跳独立设置窗口；独立窗口仍由 dock「更多 → 设置」进入，只管全局项。 -->
+         不再跳独立设置窗口；独立窗口仍由 dock「更多 → 设置」进入，只管全局项。
+         12-18 起挂在 #bbMoreWrap 内，锚在「更多」按钮上方。 -->
     <div id="bbPanel" aria-hidden="true">
       <div class="bbSeg" id="bbModeTabs" role="tablist" aria-label="模式">
         <button type="button" class="on" data-mode="board" role="tab" aria-selected="true">黑板模式</button>

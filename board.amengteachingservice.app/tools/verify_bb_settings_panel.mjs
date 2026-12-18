@@ -54,7 +54,7 @@ const EXPR = `(async () => {
     return typeof raw === 'string' ? JSON.parse(raw) : raw;
   };
   const panel = $('bbPanel'), settingsBtn = $('bbSettings'), insert = $('bbInsertStage');
-  const saveMore = $('bbSaveMore'), saveMenu = $('bbSaveMenu');
+  const moreBtn = $('bbMoreBtn'), moreMenu = $('bbMoreMenu');
   const out = {};
 
   const orig = await readSettings();
@@ -62,8 +62,7 @@ const EXPR = `(async () => {
   const origBorderless = typeof orig.borderlessBlackboard === 'boolean' ? orig.borderlessBlackboard : false;
 
   // 模拟黑板态底栏显隐（不跑 enterBlackboard，避免真的改穿透 / 清笔迹）
-  $('bbBarLeft').classList.add('on');
-  $('bbBarRight').classList.add('on');
+  $('bbMoreWrap').classList.add('on');
 
   out.initial = {
     panelOn: panel.classList.contains('on'),
@@ -78,10 +77,10 @@ const EXPR = `(async () => {
     panelDisplay: cs(panel).display,
   };
 
-  saveMore.click();
-  out.exclusive1 = { panelOn: panel.classList.contains('on'), menuOn: saveMenu.classList.contains('on') };
+  moreBtn.click();
+  out.exclusive1 = { panelOn: panel.classList.contains('on'), menuOn: moreMenu.classList.contains('on') };
   settingsBtn.click();
-  out.exclusive2 = { panelOn: panel.classList.contains('on'), menuOn: saveMenu.classList.contains('on') };
+  out.exclusive2 = { panelOn: panel.classList.contains('on'), menuOn: moreMenu.classList.contains('on') };
 
   panel.querySelector('button[data-mode="stage"]').click();
   out.stage = {
@@ -233,7 +232,7 @@ try {
   t("T2  点【黑板设置】展开抽屉（aria-expanded=true）",
     d.afterOpen.panelOn === true && d.afterOpen.aria === "true" && d.afterOpen.panelDisplay === "flex",
     JSON.stringify(d.afterOpen));
-  t("T3  抽屉与 ^ 保存菜单互斥（两个方向都验）",
+  t("T3  抽屉与 flyout 菜单互斥（两个方向都验）",
     d.exclusive1.panelOn === false && d.exclusive1.menuOn === true
     && d.exclusive2.panelOn === true && d.exclusive2.menuOn === false,
     JSON.stringify([d.exclusive1, d.exclusive2]));
