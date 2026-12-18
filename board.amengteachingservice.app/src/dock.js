@@ -1147,11 +1147,10 @@ async function handleMore(action) {
       // 不再盲加载「最近一份」——先把历史列出来让用户挑
       await openDraftList();
       break;
-    case "settings":
-      openSettings();
-      break;
     // 🔴 11-14：「AI 面板」「退出」两张卡片已从 #more 移除，对应 case 一并删除。
-    //    Rust 的 open_ai_window / quit_app 命令保留（其它入口/探针仍可 invoke）。
+    // 🔴 12-18：「设置」也移除（A萌菌口径：指 dock 工具栏的「更多」，不是黑板「更多」）。
+    //    open_ai_window / quit_app / open_settings_window 命令保留（其它入口/探针仍可 invoke）；
+    //    openSettings() 仍供 open-settings 事件（其它窗口/托盘）调用。
   }
 }
 

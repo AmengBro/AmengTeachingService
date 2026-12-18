@@ -756,17 +756,15 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" /><circle cx="12" cy="13" r="3" /></svg>
           <span>截图</span>
         </button>
-        <!-- 🔴 11-14 A萌菌拍板：「更多」面板删掉「AI 面板」「退出」两张卡片。
-             open_ai_window / quit_app 命令仍在 Rust 侧注册（探针/其它入口可直接 invoke），
-             只是这个面板不再放这两个入口；黑板底栏另有自己的【退出】。 -->
         <button data-action="load">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
           <span>加载</span>
         </button>
-        <button data-action="settings">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 6 9.4a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 11 4.6V4.5a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16 6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 21.4 11H21.5a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></svg>
-          <span>设置</span>
-        </button>
+        <!-- 🔴 11-14 A萌菌拍板：「更多」面板删掉「AI 面板」「退出」两张卡片。
+             🔴 12-18 续：再删「设置」⇒ 本面板只剩 保存 / 截图 / 加载 三项。
+             open_ai_window / quit_app / open_settings_window 命令仍在 Rust 侧注册
+             （其它入口/探针可直接 invoke），只是这个面板不再放入口；
+             黑板底栏另有自己的【退出】与【黑板设置】。 -->
       </div>
     </div>
 

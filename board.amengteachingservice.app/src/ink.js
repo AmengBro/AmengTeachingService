@@ -21,6 +21,13 @@ import {
 } from "./gesture-lock.js";
 // 笔画归属（12-11）：防第二指坐标串进第一指的笔画 / 提前提交。纯函数可单测。
 import { strokeSamplesFor, shouldCommitStroke } from "./stroke-owner.js";
+// 黑板分页导航（12-18）：[<][n/N][> 或 +] 的纯逻辑，脱机可单测。
+import {
+  clampPageIndex,
+  pageLabel,
+  nextButtonAction,
+  nextPageTarget,
+} from "./page-nav.js";
 
 const canvas = document.getElementById("ink");
 const ctx = canvas.getContext("2d");
@@ -2115,13 +2122,21 @@ const bbMoreWrap = document.getElementById("bbMoreWrap");
 const bbMoreBtn = document.getElementById("bbMoreBtn");
 const bbMoreMenu = document.getElementById("bbMoreMenu");
 const bbAddShot = document.getElementById("bbAddShot");
+// 12-18 黑板分页控件（右下角贴边 [<][n/N][> 或 +]）
+const bbPagerWrap = document.getElementById("bbPagerWrap");
+const bbPagePrev = document.getElementById("bbPagePrev");
+const bbPageNum = document.getElementById("bbPageNum");
+const bbPageNext = document.getElementById("bbPageNext");
 
-/** 底栏（折叠后 = 左下角「更多」入口）显隐；收起时顺手关掉 flyout 与设置抽屉。 */
+/** 黑板底栏（左下角「更多」+ 右下角分页控件）显隐；收起时顺手关掉 flyout 与设置抽屉。 */
 function setBbBarVisible(on) {
   bbMoreWrap.classList.toggle("on", on);
+  bbPagerWrap.classList.toggle("on", on);
   if (!on) {
     closeBbMoreMenu();
     closeBbPanel();
+  } else {
+    renderBbPager();
   }
 }
 
@@ -2177,7 +2192,9 @@ function setBbBgColor(color) {
 function setBorderlessBlackboard(on, persist = true) {
   const next = !!on;
   if (borderlessBlackboard && !next) {
-    bakePan();
+    // 多页（12-18）：关无边要把**每一页**都烘回屏幕系，不能只烘当前页
+    if (blackboard) bakeAllBlackboardPages();
+    else bakePan();
     panGesture = null;
   }
   borderlessBlackboard = next;
@@ -2267,6 +2284,171 @@ let bbSelected = null;
 /** 进入黑板前的穿透态，退出时还原。 */
 let bbPrevThrough = true;
 
+// ── 黑板分页（12-18，A萌菌「翻页 = 黑板多页」）──────────────────
+// 每页独立保存：笔迹 / 撤销重做 / 清屏栈 / 贴图 / 视口（pan+scale）。
+// 当前页的运行时状态仍在原来的全局变量里（strokes / bbImages / panX ...）；
+// 切页时 saveCurrentBbPage() 回写当前页，再换入目标页的数组与视口 ⇒
+// 所有旧代码（落笔、撤销、贴图、保存）天然只作用于当前页，不用逐处改。
+let bbPages = [newBbPage()];
+let bbPageIndex = 0;
+
+/** 一张空白黑板页：所有容器都是独立的，视口从原点 1:1 开始。 */
+function newBbPage() {
+  return {
+    strokes: [],
+    redoStack: [],
+    clearStack: [],
+    bbImages: [],
+    bbSeq: 0,
+    view: { panX: 0, panY: 0, scale: 1 },
+  };
+}
+
+/** 把当前页的全局运行时状态回写进 bbPages[bbPageIndex]（切页 / 关无边烘焙前调用）。 */
+function saveCurrentBbPage() {
+  if (!blackboard) return;
+  const page = bbPages[bbPageIndex];
+  if (!page) return;
+  page.strokes = strokes;
+  page.redoStack = redoStack;
+  page.clearStack = clearStack;
+  page.bbImages = bbImages;
+  page.bbSeq = bbSeq;
+  page.view = { panX, panY, scale: viewScale };
+}
+
+/** 把全局黑板状态重置为「只有第 1 张空页」。进入 / 退出黑板都走这里。 */
+function resetBlackboardPages() {
+  bbPages = [newBbPage()];
+  bbPageIndex = 0;
+  strokes = bbPages[0].strokes;
+  redoStack = bbPages[0].redoStack;
+  clearStack = bbPages[0].clearStack;
+  bbImages = bbPages[0].bbImages;
+  bbSeq = 0;
+  renderBbPager();
+}
+
+/** 同步右下角分页控件：页码 n/N、上一页禁用、末页右按钮变「+」。 */
+function renderBbPager() {
+  if (!bbPagerWrap || !bbPageNum || !bbPagePrev || !bbPageNext) return;
+  const total = bbPages.length;
+  bbPageNum.textContent = pageLabel(bbPageIndex, total);
+  bbPagePrev.disabled = bbPageIndex <= 0;
+  const add = nextButtonAction(bbPageIndex, total) === "add";
+  bbPageNext.classList.toggle("is-add", add);
+  bbPageNext.title = add ? "新建页面" : "下一页";
+  bbPageNext.setAttribute("aria-label", add ? "新建页面" : "下一页");
+}
+
+/** 切页前取消所有进行中的交互（书写半截笔画、手势、拖图、缩放、选中）。 */
+function cancelBbPageInteractions() {
+  panGesture = null;
+  eraserGesture = null;
+  active = null;
+  hideEraserCursor();
+  abortBbSessions();
+  selectBbImage(null);
+  resetBbConfirm();
+}
+
+/**
+ * 切到第 index 页（0 基）：保存当前页 → 卸下当前页图片 DOM → 换入目标页状态 →
+ * 挂回目标页图片（保持原层序）→ 恢复目标页视口（setView 内会 redraw）。
+ */
+function gotoBbPage(index) {
+  if (!blackboard) return;
+  const next = clampPageIndex(index, bbPages.length);
+  if (next === bbPageIndex) return;
+  closeBbMoreMenu();
+  closeBbPanel();
+  cancelBbPageInteractions();
+  saveCurrentBbPage();
+  // 只摘 DOM 节点：item / 图片对象仍在各自页的 bbImages 里，切回来重新 append。
+  for (const it of bbImages) {
+    if (it.el && it.el.parentNode) it.el.remove();
+  }
+  bbPageIndex = next;
+  const page = bbPages[next];
+  strokes = page.strokes;
+  redoStack = page.redoStack;
+  clearStack = page.clearStack;
+  bbImages = page.bbImages;
+  bbSeq = page.bbSeq;
+  for (const it of bbImages) {
+    if (!it.el) continue;
+    it.el.classList.remove("selected", "dragging");
+    bbLayer.appendChild(it.el);
+  }
+  setView(page.view.panX, page.view.panY, page.view.scale);
+  renderBbPager();
+  invoke("js_log", {
+    msg: `[ink] 黑板翻页 → 第 ${bbPageIndex + 1}/${bbPages.length} 页（笔画 ${strokes.length} / 贴图 ${bbImages.length}）`,
+  }).catch(() => {});
+}
+
+/** 在当前页之后插入一张空白页并切过去（末页时右按钮「+」走这里）。 */
+function addBbPage() {
+  if (!blackboard) return;
+  saveCurrentBbPage();
+  const insertAt = bbPageIndex + 1;
+  bbPages.splice(insertAt, 0, newBbPage());
+  gotoBbPage(insertAt);
+  showToast(`已新建第 ${insertAt + 1} 页`);
+}
+
+/**
+ * 关无边：把**每一页**的世界坐标内容烘回屏幕系、视口归零（不只当前页）。
+ * 否则未激活页还藏着 pan/scale，切回来时无边已关、位置就错了。
+ */
+function bakeBbPage(page) {
+  const px = page.view.panX || 0;
+  const py = page.view.panY || 0;
+  const s = page.view.scale || 1;
+  if (!px && !py && s === 1) return;
+  const toScreen = (p) => ({ x: (p.x - px) * s, y: (p.y - py) * s });
+  const seen = new WeakSet();
+  const bakeStroke = (st) => {
+    if (!st || typeof st !== "object" || seen.has(st)) return;
+    seen.add(st);
+    if (Array.isArray(st.points)) {
+      st.points = st.points.map(toScreen);
+      strokeBoxes.delete(st);
+    }
+  };
+  for (const st of page.strokes) bakeStroke(st);
+  for (const st of page.redoStack) bakeStroke(st);
+  for (const snap of page.clearStack) {
+    if (Array.isArray(snap)) for (const st of snap) bakeStroke(st);
+  }
+  for (const it of page.bbImages) {
+    it.wx = ((it.wx || 0) - px) * s;
+    it.wy = ((it.wy || 0) - py) * s;
+    it.iw = (it.iw || 0) * s;
+    it.ih = (it.ih || 0) * s;
+  }
+  page.view = { panX: 0, panY: 0, scale: 1 };
+}
+
+function bakeAllBlackboardPages() {
+  saveCurrentBbPage();
+  // 正在写的半截笔画也按当前视口烘回去（与旧 bakePan 行为一致）
+  if (active && Array.isArray(active.points)) {
+    const px = panX, py = panY, s = viewScale;
+    active.points = active.points.map((p) => ({ x: (p.x - px) * s, y: (p.y - py) * s }));
+  }
+  for (const page of bbPages) bakeBbPage(page);
+  // 当前页对象已烘成屏幕系 ⇒ 重新挂回全局并复位视口
+  const page = bbPages[bbPageIndex];
+  strokes = page.strokes;
+  redoStack = page.redoStack;
+  clearStack = page.clearStack;
+  bbImages = page.bbImages;
+  bbSeq = page.bbSeq;
+  setView(0, 0, 1);
+  renderBbPager();
+}
+
 /**
  * 把图片当前的**屏幕** left/top 记成世界坐标（初次布局 / 拖拽 / 缩放后都要调）。
  * DOM 永远存屏幕坐标 ⇒ 命中测试、8 向手柄、浮条摆位全都不用改；
@@ -2274,12 +2456,19 @@ let bbPrevThrough = true;
  */
 function syncBbWorld(item) {
   if (!item || !item.el) return;
+  // 图片所属页可能不是当前页（切页后未激活页的图才加载完）：用它那一页的视口换算。
+  const vp = item.page && item.page !== bbPages[bbPageIndex]
+    ? item.page.view
+    : { panX, panY, scale: viewScale };
+  const sc = vp.scale || 1;
   // DOM left/top 是屏幕 px；世界坐标要除缩放再补视口原点。
-  item.wx = (parseFloat(item.el.style.left) || 0) / viewScale + panX;
-  item.wy = (parseFloat(item.el.style.top) || 0) / viewScale + panY;
-  // 固有尺寸也存世界单位（DOM 的 offsetWidth 会随缩放变化，不能当固有尺寸）。
-  item.iw = (item.el.offsetWidth || 0) / viewScale;
-  item.ih = (item.el.offsetHeight || 0) / viewScale;
+  item.wx = (parseFloat(item.el.style.left) || 0) / sc + (vp.panX || 0);
+  item.wy = (parseFloat(item.el.style.top) || 0) / sc + (vp.panY || 0);
+  // 固有尺寸也存世界单位（DOM 的 offsetWidth 会随缩放变化；图不在 DOM 里时退回 style 宽高）。
+  const w = item.el.offsetWidth || parseFloat(item.el.style.width) || 0;
+  const h = item.el.offsetHeight || parseFloat(item.el.style.height) || 0;
+  item.iw = w / sc;
+  item.ih = h / sc;
 }
 
 /** 图片落回黑板内部（越界夹回），保证永远拖不出屏幕。
@@ -2685,7 +2874,8 @@ function addBbImage(dataUrl, layoutFn = layoutBbImage) {
   el.src = dataUrl;
   el.draggable = false;
   el.alt = "";
-  const item = { el, dataUrl, wx: 0, wy: 0 };
+  // page：所属页（切页后未激活页的图若此时才加载完，仍按原页视口换算世界坐标）。
+  const item = { el, dataUrl, wx: 0, wy: 0, page: blackboard ? bbPages[bbPageIndex] : null };
   bbImages.push(item);
   bbLayer.appendChild(el);
   // 布局函数写的是**屏幕坐标**（命中 / 手柄都读它），落完立刻记一份世界坐标。
@@ -2714,10 +2904,11 @@ async function enterBlackboard() {
   bbBg.style.background = bbBgColor;
   bbBg.style.display = "block";
   bbLayer.style.display = "block";
+  // 每次进黑板从「仅第 1 张空页」开始（多页不跨会话保留，退出即清空仍是旧约定）。
+  resetBlackboardPages();
   // 每进一次黑板都从世界原点 + 1:1 开始（pan/scale 不跨会话保留；草稿要恢复视口自己带 __view）。
   setView(0, 0, 1);
-  // 整条通栏一次性显隐：左右两个容器用 .on 切 flex，按钮自身不再单独设 display
-  // （基类是 inline-flex，写 "block" 会把图标 + 文字的居中一并废掉）。
+  // 底栏（左下「更多」+ 右下分页）一次性显隐；收起态时两者一起藏。
   setBbBarVisible(true);
   if (frozen) {
     frozen = false;
@@ -2736,7 +2927,12 @@ async function enterBlackboard() {
 async function exitBlackboard() {
   if (!blackboard) return;
   blackboard = false;
-  for (const it of bbImages) it.el.remove();
+  // 多页（12-18）：所有页的贴图 DOM 全部摘掉（未激活页的图本来就不在 DOM 里）
+  for (const page of bbPages) {
+    for (const it of page.bbImages) {
+      if (it.el && it.el.parentNode) it.el.remove();
+    }
+  }
   bbImages = [];
   bbSeq = 0;
   if (bbDrag) {
@@ -2758,11 +2954,12 @@ async function exitBlackboard() {
   bbBg.style.display = "none";
   bbLayer.style.display = "none";
   setBbBarVisible(false);
-  // 退出即清空（约定）：图片已摘除，笔迹与撤销栈一并归零
+  // 退出即清空（约定）：图片已摘除，笔迹与撤销栈一并归零，多页也收回第 1 张空页
   strokes = [];
   redoStack = [];
   clearStack = [];
   active = null;
+  resetBlackboardPages();
   hideEraserCursor();
   // 退出即回到单屏世界：pan / scale / 平移会话全部复位（内容已清空，不用 bake）。
   setView(0, 0, 1);
@@ -2900,6 +3097,18 @@ async function saveBlackboardScreenshot() {
 bbMoreBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   toggleBbMoreMenu();
+});
+
+// ── 黑板分页控件接线（12-18）：[<] [n/N] [> 或 +] ─────────────────
+bbPagePrev.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (bbPageIndex > 0) gotoBbPage(bbPageIndex - 1);
+});
+bbPageNext.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const target = nextPageTarget(bbPageIndex, bbPages.length);
+  if (target === "add") addBbPage();
+  else gotoBbPage(target);
 });
 bbMoreMenu.addEventListener("click", (e) => {
   const btn = e.target.closest("button");

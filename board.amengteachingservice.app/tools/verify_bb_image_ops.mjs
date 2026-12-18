@@ -55,8 +55,8 @@ t("A12 确认态隐藏常规两按钮", hasHtml(/#bbToolbar\[data-confirm="1"\] 
 t("A13 确认态显示确认行", hasHtml(/#bbToolbar\[data-confirm="1"\] \.bbTbConfirm \{ display: flex; \}/));
 t("A14 图标是内联 SVG，不用 emoji（浮条 2 + 底栏 2）",
   (html.match(/<svg viewBox="0 0 24 24"/g) || []).length >= 4);
-t("A15 层级注释记下折叠容器 z=8 与 flyout/抽屉 z=9",
-  hasHtml(/#bbToolbar\/#bbMoreWrap\(8\)/) && hasHtml(/#bbMoreMenu\(9\)\/#bbPanel\(9\)/));
+t("A15 层级注释记下折叠容器/分页 z=8 与 flyout/抽屉 z=9",
+  hasHtml(/#bbToolbar\/#bbMoreWrap\/#bbPagerWrap\(8\)/) && hasHtml(/#bbMoreMenu\(9\)\/#bbPanel\(9\)/));
 t("A16 摆位交给 #bbMoreWrap（absolute + display:none + z-index:8），按钮基类不写死 position",
   /#bbMoreWrap\s*\{[\s\S]{0,200}?position: absolute;[\s\S]{0,200}?z-index: 8;[\s\S]{0,120}?display: none;/.test(html)
   && !/#bbMoreBtn,\s*\.bbMenuItem\s*\{\s*position: absolute;/.test(html));
@@ -84,8 +84,8 @@ console.log("== B. ink.js：item 数据、删除 / 复制、显隐联动 ==");
 t("B1  绑定 bbToolbar 元素", has(/const bbToolbar = document\.getElementById\("bbToolbar"\)/));
 t("B2  addBbImage 支持自定义摆位（复制沿用原尺寸）",
   has(/function addBbImage\(dataUrl, layoutFn = layoutBbImage\)/));
-t("B3  item 存下 dataUrl（11-21 起另存 wx/wy 世界坐标）",
-  has(/const item = \{ el, dataUrl, wx: 0, wy: 0 \}/));
+t("B3  item 存下 dataUrl（11-21 起另存 wx/wy 世界坐标；12-18 起记所属页 page）",
+  has(/const item = \{ el, dataUrl, wx: 0, wy: 0, page: blackboard \? bbPages\[bbPageIndex\] : null \}/));
 t("B4  deleteBbImage 已定义", has(/function deleteBbImage\(item\)/));
 t("B5  copyBbImage 已定义", has(/function copyBbImage\(item\)/));
 t("B6  renderBbToolbar 已定义", has(/function renderBbToolbar\(\)/));
@@ -403,8 +403,9 @@ t("H6  3 指 / 选择空白单指只平移不缩放（开局即锁 pan；12-14 �
   && /panGesture\.kind === null && pts\.length !== 2\) panGesture\.kind = "pan"/.test(js));
 t("H7  落笔宽度除 scale（缩放后视觉粗细与设定值/橡皮指示器一致）",
   /width: \(effectiveTool\(\) === "eraser" \? eraserWidth : penWidth\) \/ viewScale/.test(js));
-t("H8  syncBbWorld 存世界固有尺寸 iw/ih，保存包围盒用 iw/ih 不用 offsetWidth",
-  /item\.iw = \(item\.el\.offsetWidth \|\| 0\) \/ viewScale/.test(js)
+t("H8  syncBbWorld 存世界固有尺寸 iw/ih，保存包围盒用 iw/ih 不用 offsetWidth（12-18 起按所属页视口、离屏退回 style 宽高）",
+  /const w = item\.el\.offsetWidth \|\| parseFloat\(item\.el\.style\.width\) \|\| 0;/.test(js)
+  && /item\.iw = w \/ sc;/.test(js)
   && (js.match(/it\.iw \|\| it\.el\.offsetWidth/g) || []).length >= 2);
 t("H9  bakePan 把 pan+scale 一起烘回屏幕系（关无边逐像素回退）",
   /x: \(p\.x - panX\) \* viewScale/.test(js)
