@@ -190,9 +190,10 @@ t("C22 截图保存直接落电脑屏帧，不叠 canvas",
 t("C23 框选抓帧前藏底栏、finishCapture 还原（按钮不入镜）",
   /function beginCapture[\s\S]{0,2000}?if \(blackboard\) setBbBarVisible\(false\)/.test(js)
   && /function finishCapture[\s\S]{0,800}?if \(blackboard\) setBbBarVisible\(true\)/.test(js));
-t("C24 点外部 / Esc 收起 flyout 菜单",
-  /window\.addEventListener\("pointerdown"[\s\S]{0,260}?!bbMoreWrap\.contains\(e\.target\)\) closeBbMoreMenu\(\)/.test(js)
-  && /e\.key === "Escape"\) closeBbMoreMenu\(\)/.test(js));
+t("C24 点外部 / Esc 收起 flyout 菜单（捕获阶段监听，跨窗口由 dock 事件兜底）",
+  /window\.addEventListener\("pointerdown"[\s\S]{0,900}?!bbMoreWrap\.contains\(e\.target\)\) closeBbMoreMenu\(\)/.test(js)
+  && /e\.key === "Escape"\) closeBbMoreMenu\(\)/.test(js)
+  && /listen\("other-window-pointerdown"[\s\S]{0,320}?closeBbMoreMenu\(\)/.test(js));
 t("C25 折叠后没有残留 .bbBarBtn 胶囊规则；.bbMenuItem / #bbMoreBtn 独立成一套",
   !/\.bbBarBtn/.test(html) && hasHtml(/\.bbMenuItem\s*\{/) && hasHtml(/#bbMoreBtn\s*\{/));
 
@@ -216,7 +217,7 @@ t("E6  WDA / hide 两条排除路径都成对还原",
   /for \(label, hwnd, did_hide\) in hidden_fallback[\s\S]{0,700}?\.show\(\)[\s\S]{0,300}?win32::include_in_capture\(hwnd\)/.test(rust));
 t("E7  黑板态框选同时做「透视 + excludeInk」，抓的是电脑屏幕",
   /const peek = blackboard && mode === "shot"/.test(js)
-  && /if \(peek\) setBbPeek\(true\)/.test(js)
+  && /if \(peek\) \{\s*setBbPeek\(true\)/.test(js)
   && /capShotUrl = await invoke\("capture_screen", \{ excludeInk: peek \}\)/.test(js));
 t("E8  框选浮条「保存」在黑板态不叠批注层（笔迹不会错位焊到屏幕上）",
   /const url = await invoke\("capture_screen", \{ excludeInk: blackboard \}\)/.test(js)

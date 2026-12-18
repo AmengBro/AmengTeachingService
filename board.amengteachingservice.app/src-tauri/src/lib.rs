@@ -298,6 +298,31 @@ fn raise_dock(app: tauri::AppHandle) -> Result<(), String> {
     }
 }
 
+/// 黑板模式「添加新截图」框选期间临时隐藏 / 恢复 dock 工具栏窗口（12-18）。
+///
+/// 为什么必须藏**窗口**而不是只切 CSS：dock 是独立置顶窗口，即使画面透明仍会
+/// 吃掉其区域内的点击；而且它贴在底部亮着，用户会误以为已经退出黑板模式。
+/// 必须在 Rust 侧 hide/show，才能同时解决命中测试与视觉误导。
+#[tauri::command]
+fn set_dock_capture_hidden(app: tauri::AppHandle, hidden: bool) -> Result<(), String> {
+    let Some(dock) = app.get_webview_window("dock") else {
+        return Ok(());
+    };
+    if hidden {
+        dock.hide().map_err(|e| e.to_string())?;
+        log::info!("[截图] 黑板框选：临时隐藏 dock 工具栏");
+    } else {
+        dock.show().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        if let Ok(hwnd) = dock.hwnd() {
+            // show() 之后重新抬到置顶组最前，避免又落到全屏 ink 之下
+            win32::raise_to_top(hwnd.0 as isize);
+        }
+        log::info!("[截图] 黑板框选结束：恢复 dock 工具栏");
+    }
+    Ok(())
+}
+
 /// 重新确立「工具栏在批注层之上」这个层级，返回一句可写日志的说明。
 ///
 /// 两道保险一起上：
@@ -4668,6 +4693,7 @@ pub fn run() {
             set_click_through_raw,
             raise_dock,
             activate_dock,
+            set_dock_capture_hidden,
             fit_dock,
             set_dock_position,
             ppt_get_annotator,

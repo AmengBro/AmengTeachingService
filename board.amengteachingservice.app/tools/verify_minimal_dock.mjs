@@ -110,15 +110,16 @@ t("D3  close/toggleBbMoreMenu 定义齐全",
   /function closeBbMoreMenu\(\)[\s\S]{0,200}?bbMoreMenu\.classList\.remove\("on"\);[\s\S]{0,140}?aria-expanded", "false"/.test(js)
   && /function toggleBbMoreMenu\(\)[\s\S]{0,240}?if \(on\) closeBbPanel\(\);/.test(js));
 t("D4  点击「更多」→ toggleBbMoreMenu", /bbMoreBtn\.addEventListener\("click"[\s\S]{0,160}?toggleBbMoreMenu\(\);/.test(js));
-t("D5  菜单委托：保存主项 / 仅笔迹 / 截图保存 / 添加截图 / 黑板设置 / 退出",
+t("D5  菜单委托：保存主项 / 仅笔迹 / 截图保存 / 添加截图 / 黑板设置 / 退出（12-18 有内容先弹确认）",
   /case "bbSave": closeBbMoreMenu\(\); saveBlackboard\(true\); break;/.test(js)
   && /btn\.dataset\.save === "ink-only"\) \{ closeBbMoreMenu\(\); saveBlackboard\(false\); return; \}/.test(js)
   && /btn\.dataset\.save === "screenshot"\) \{ closeBbMoreMenu\(\); saveBlackboardScreenshot\(\); return; \}/.test(js)
   && /case "bbAddShot": closeBbMoreMenu\(\); beginCapture\("shot"\); break;/.test(js)
   && /case "bbSettings": closeBbMoreMenu\(\); toggleBbPanel\(\); break;/.test(js)
-  && /case "bbExit": closeBbMoreMenu\(\); exitBlackboard\(\); break;/.test(js));
-t("D6  点外部收 flyout；点 bbMoreWrap 内不误收",
-  /window\.addEventListener\("pointerdown"[\s\S]{0,320}?!bbMoreWrap\.contains\(e\.target\)\) closeBbMoreMenu\(\);/.test(js));
+  && /case "bbExit":[\s\S]{0,700}?blackboardHasChanges\(\)[\s\S]{0,200}?showBbExitTip\(\)/.test(js));
+t("D6  点外部收 flyout（捕获阶段监听）；点 bbMoreWrap 内不误收",
+  /window\.addEventListener\("pointerdown"[\s\S]{0,900}?!bbMoreWrap\.contains\(e\.target\)\) closeBbMoreMenu\(\)/.test(js)
+  && /window\.addEventListener\("pointerdown"[\s\S]{0,1200}?\}, true\);/.test(js));
 t("D7  Esc 收 flyout 菜单", /e\.key === "Escape"\) closeBbMoreMenu\(\);/.test(js));
 t("D8  抽屉与菜单互斥：toggleBbPanel 开时关菜单；toggleBbMoreMenu 开时关抽屉",
   /function toggleBbPanel[\s\S]{0,200}?if \(on\) closeBbMoreMenu\(\);/.test(js)

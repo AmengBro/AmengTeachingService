@@ -132,9 +132,12 @@
       --fg: #1A1A1A;
       --fg-secondary: #5F5E5A;
       --on-accent: #FFFFFF;
+      --accent-soft: #E1F5EE;
       --surface: rgba(250, 250, 249, 0.86);
+      --surface-strong: rgba(255, 255, 255, 0.90);
       --surface-hover: rgba(240, 240, 238, 0.94);
       --surface-press: rgba(228, 228, 225, 0.96);
+      --stroke: rgba(0, 0, 0, 0.07);
       --stroke-control: rgba(0, 0, 0, 0.10);
       --highlight: rgba(255, 255, 255, 0.65);
       --fill-hover: rgba(0, 0, 0, 0.045);
@@ -146,6 +149,24 @@
       --fast: 0.167s;
       --ease: cubic-bezier(0, 0, 0, 1);
       --press-scale: 0.96;
+    }
+
+    /* 深色模式：与 dock.html 的 [data-theme="dark"] 同一套令牌值。
+       ink 窗口本身读不到 dock 的变量，theme.js 会把 data-theme 挂到本窗口
+       <html> 上，截图浮条 / 提示气泡 / 黑板底栏因此一起深浅适配。 */
+    [data-theme="dark"] {
+      --accent-soft: #123A31;
+      --fg: #F3F3F3;
+      --fg-secondary: #A7A6A3;
+      --surface: rgba(32, 32, 32, 0.58);
+      --surface-strong: rgba(44, 44, 44, 0.82);
+      --surface-hover: rgba(255, 255, 255, 0.06);
+      --surface-press: rgba(255, 255, 255, 0.10);
+      --stroke: rgba(255, 255, 255, 0.08);
+      --stroke-control: rgba(255, 255, 255, 0.12);
+      --highlight: rgba(255, 255, 255, 0.10);
+      --fill-hover: rgba(255, 255, 255, 0.06);
+      --fill-press: rgba(255, 255, 255, 0.10);
     }
 
     /* 黑板底栏所有按钮都放在批注层**自己的 DOM** 里——这层是透明的全屏覆盖层，
@@ -240,6 +261,31 @@
     }
     #bbMoreMenu.on { display: flex; }
     .bbMenuSep { height: 0.5px; margin: 4px 6px; background: var(--stroke-control); }
+
+    /* 黑板「退出」确认气泡（12-18）：有更改时点退出先弹它，不直接清空。
+       放在「更多」按钮右侧（菜单留在上方可再次点退出确认）；
+       WinUI 圆角矩形 + 令牌面，深色模式自动适配。点任意空白处关闭。 */
+    #bbExitTip {
+      position: absolute;
+      left: calc(100% + 10px);
+      bottom: 0;
+      display: none;
+      padding: 10px 14px;
+      max-width: 240px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: 8px;
+      background: var(--surface-strong);
+      color: var(--fg);
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.24), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      white-space: nowrap;
+      z-index: 9;
+    }
+    #bbExitTip.on { display: block; }
 
     /* 菜单条目：44px 热区、图标左文字右（WinUI flyout 行） */
     .bbMenuItem {
@@ -525,7 +571,8 @@
     }
     #bbToolbar .bbTbBtn[data-act="confirm-delete"]:hover { background: #C84848; }
 
-    /* 冻结态提示条：顶中位置，不挡操作 */
+    /* 冻结态提示条：顶中位置，不挡操作。
+       12-18：统一气泡样式 —— WinUI 圆角矩形（8px）+ 令牌配色，深浅色自适应。 */
     #freezeTag {
       position: absolute;
       top: 14px;
@@ -534,11 +581,14 @@
       display: none;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
       font-size: 13px;
-      color: #fff;
-      background: rgba(29, 158, 117, 0.92);
-      border: 0.5px solid rgba(255, 255, 255, 0.5);
-      border-radius: 999px;
-      padding: 6px 16px;
+      color: var(--fg);
+      background: var(--surface-strong);
+      border: 0.5px solid var(--stroke-control);
+      border-radius: 8px;
+      padding: 8px 16px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       pointer-events: none;
       z-index: 5;
     }
@@ -640,62 +690,112 @@
     #capRect.adjustable .capH[data-h="sw"] { left: -5px; bottom: -5px; }
     #capRect.adjustable .capH[data-h="s"]  { left: 50%; bottom: -5px; margin-left: -4.5px; }
     #capRect.adjustable .capH[data-h="se"] { right: -5px; bottom: -5px; }
-    /* 「保存 / 取消 / 插入」浮条：贴在选区**外侧**中部，下方放不下会自动翻到上方 */
+    /* 「保存 / 取消 / 插入」浮条：贴在选区**外侧**中部，下方放不下会自动翻到上方。
+       12-18：改成 WinUI 风格（令牌亚克力面 + 8px 圆角 + 44px 热区 + 图标在文字左侧），
+       深浅色模式自动跟随 [data-theme]。 */
     #capTools {
       position: absolute;
       display: none;
+      align-items: center;
       gap: 6px;
       padding: 6px;
-      border-radius: 10px;
-      background: rgba(28, 28, 30, 0.92);
-      border: 0.5px solid rgba(255, 255, 255, 0.18);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      border-radius: 8px;
+      background: var(--surface-strong);
+      border: 0.5px solid var(--stroke-control);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.20), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(24px) saturate(160%);
+      -webkit-backdrop-filter: blur(24px) saturate(160%);
       z-index: 2;
       white-space: nowrap;
     }
     #capTools button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: var(--ctl-size);
+      padding: 0 16px;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
       font-size: 13px;
       line-height: 1;
-      padding: 7px 16px;
-      border: none;
-      border-radius: 6px;
+      border: 0.5px solid transparent;
+      border-radius: var(--radius-control);
       background: transparent;
-      color: #fff;
+      color: var(--fg);
       cursor: pointer;
+      touch-action: manipulation;
+      transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
     }
-    #capTools button:hover { background: rgba(255, 255, 255, 0.14); }
-    #capTools button.primary { background: #1D9E75; }
-    #capTools button.primary:hover { background: #22B486; }
+    #capTools button svg { width: var(--bar-icon); height: var(--bar-icon); flex: none; display: block; }
+    #capTools button:hover { background: var(--fill-hover); }
+    #capTools button:active { background: var(--fill-press); transform: scale(var(--press-scale)); }
+    #capTools button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    #capTools button.primary { background: var(--accent); color: var(--on-accent); }
+    #capTools button.primary:hover { background: var(--accent-hover); }
+    #capTools button.primary:active { background: var(--accent-press); }
+
+    /* 框选提示条：屏幕**下侧居中**（原来在顶中），圆角矩形气泡。
+       「取消」是带 WinUI 下划线的可点击链接（text-decoration），容器本身不吃指针事件。 */
     #capTag {
       position: absolute;
-      top: 14px;
       left: 50%;
+      bottom: 24px;
       transform: translateX(-50%);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
       font-size: 13px;
-      color: #fff;
-      background: rgba(29, 158, 117, 0.92);
-      border: 0.5px solid rgba(255, 255, 255, 0.5);
-      border-radius: 999px;
-      padding: 6px 16px;
+      color: var(--fg);
+      background: var(--surface-strong);
+      border: 0.5px solid var(--stroke-control);
+      border-radius: 8px;
+      padding: 8px 16px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       pointer-events: none;
       white-space: nowrap;
+      z-index: 3;
     }
+    #capTag .capCancelLink {
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0 2px;
+      margin: 0;
+      font: inherit;
+      color: var(--accent);
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 3px;
+      cursor: pointer;
+      pointer-events: auto;
+      touch-action: manipulation;
+    }
+    #capTag .capCancelLink:hover { color: var(--accent-hover); }
+    #capTag .capCancelLink:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+    /* 工具栏贴底居中时，提示条同样上移避开工具栏（与 toast 同源特殊处理） */
+    body.dock-bottom #capTag { bottom: calc(var(--dock-bottom-h, 52px) + 24px); }
 
-    /* 彩蛋提示 toast（点翻页小窗的页码弹出），底中位置 */
+    /* 提示 toast（彩蛋 / 新建页 / 展台未接入等共用）：底中、圆角矩形（8px）。
+       深浅色走令牌；工具栏贴底居中（body.dock-bottom，含黑板/PPT 置底）时
+       按 dock 广播的 --dock-bottom-h 特判上移，避免被工具栏挡住。 */
     #pptToast {
       position: absolute;
       left: 50%;
-      bottom: 84px;
+      bottom: 24px;
       transform: translateX(-50%) translateY(8px);
       max-width: 80vw;
       padding: 10px 16px;
-      background: rgba(255, 255, 255, 0.95);
-      border: 0.5px solid rgba(0, 0, 0, 0.08);
+      background: var(--surface-strong);
+      border: 0.5px solid var(--stroke-control);
       border-radius: 8px;
-      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
-      color: #1A1A1A;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.20), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      color: var(--fg);
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
       font-size: 14px;
       line-height: 1.4;
@@ -706,6 +806,7 @@
       z-index: 7;
     }
     #pptToast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    body.dock-bottom #pptToast { bottom: calc(var(--dock-bottom-h, 52px) + 28px); }
   </style>
 </head>
   <body>
@@ -780,6 +881,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       <span>更多</span>
     </button>
+
+    <!-- 黑板「退出」确认气泡：有未保存内容时点退出先弹它（不直接清空），
+         再次点菜单里的「退出」才真退出；点任意空白处只关闭气泡（且吞掉这次点击，避免误画）。 -->
+    <div id="bbExitTip" role="alert">现在退出可能会丢失所有笔迹</div>
 
     <!-- 黑板设置「卡片抽屉」（11-15 A萌菌口径）：黑板专属设置都收在这里，
          不再跳独立设置窗口；独立窗口仍由 dock「更多 → 设置」进入，只管全局项。
@@ -871,11 +976,20 @@
       <i class="capH" data-h="sw"></i><i class="capH" data-h="s"></i><i class="capH" data-h="se"></i>
     </div>
     <div id="capTools">
-      <button id="capBtnSave" class="primary" type="button">保存</button>
-      <button id="capBtnCancel" type="button">取消</button>
-      <button id="capBtnInsert" type="button">插入</button>
+      <button id="capBtnSave" class="primary" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+        <span>保存</span>
+      </button>
+      <button id="capBtnCancel" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        <span>取消</span>
+      </button>
+      <button id="capBtnInsert" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>插入</span>
+      </button>
     </div>
-    <div id="capTag">拖拽框选区域 · Esc 取消</div>
+    <div id="capTag">拖拽框选区域 · 按 ESC <button id="capCancelLink" class="capCancelLink" type="button">取消</button></div>
   </div>
 
   <!-- PPT 彩蛋 toast：点翻页小窗的页码时由 ink.js 弹出（不抢操作） -->

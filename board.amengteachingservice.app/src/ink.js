@@ -28,6 +28,17 @@ import {
   nextButtonAction,
   nextPageTarget,
 } from "./page-nav.js";
+// 主题 / 深浅色：与 dock / 设置窗口共用同一套令牌计算（12-18 截图浮条等要跟深浅走）
+import { applyTheme, DEFAULT_SETTINGS } from "./theme.js";
+
+// 本窗口自己的主题状态（settings-changed 可能是只带黑板键的补丁，不能把主题冲回默认）
+let inkTheme = DEFAULT_SETTINGS.theme;
+let inkAccent = DEFAULT_SETTINGS.accent;
+function applyInkTheme(cfg) {
+  if (cfg && typeof cfg.theme === "string") inkTheme = cfg.theme === "dark" ? "dark" : "light";
+  if (cfg && typeof cfg.accent === "string") inkAccent = cfg.accent;
+  applyTheme({ theme: inkTheme, accent: inkAccent });
+}
 
 const canvas = document.getElementById("ink");
 const ctx = canvas.getContext("2d");
@@ -1466,7 +1477,24 @@ listen("settings-changed", (event) => {
   // 都汇到这一条广播；只认自己那两个键，缺键不重置。
   if (typeof s.bbBgColor === "string") setBbBgColor(s.bbBgColor);
   if (typeof s.borderlessBlackboard === "boolean") setBorderlessBlackboard(s.borderlessBlackboard, false);
+  if (typeof s.theme === "string" || typeof s.accent === "string") applyInkTheme(s);
   applyEraserSettings(s);
+});
+
+// 工具栏贴底居中（dockBottom / 黑板置底 / PPT 置底）时，toast 提示要上移避开工具栏。
+// 高度由 dock 实际量好广播过来（缩放变化会变，不能在 ink 写死一个数）。
+function applyDockBottomMetrics(payload) {
+  const bottom = !!(payload && payload.bottom);
+  const h = Number(payload && payload.height) || 0;
+  document.body.classList.toggle("dock-bottom", bottom);
+  document.documentElement.style.setProperty("--dock-bottom-h", `${Math.max(0, Math.round(h))}px`);
+}
+listen("dock-bottom-metrics", (event) => applyDockBottomMetrics(event && event.payload));
+// 在 dock 工具栏窗口点击任何按钮，都收起 ink 窗口这边的 flyout / 退出气泡 / 设置抽屉
+listen("other-window-pointerdown", () => {
+  if (bbMoreMenu && bbMoreMenu.classList.contains("on")) closeBbMoreMenu();
+  if (bbPanel && bbPanel.classList.contains("on")) closeBbPanel();
+  if (bbExitTip && bbExitTip.classList.contains("on")) closeBbExitTip();
 });
 
 // ── 来自「更多」面板的指令 ──────────────────────────────────────
@@ -1591,6 +1619,11 @@ async function doAutoFreeze() {
     autoFreezeOn = !!(cfg && cfg.autoFreeze);
     if (cfg && typeof cfg.bbBgColor === "string") setBbBgColor(cfg.bbBgColor);
     if (cfg && typeof cfg.borderlessBlackboard === "boolean") setBorderlessBlackboard(cfg.borderlessBlackboard, false);
+    applyInkTheme(cfg);
+    if (cfg && typeof cfg.dockBottom === "boolean") {
+      // 启动兜底：dock 的广播可能在脚本就绪前就发过，先按设置把提示上移状态落好
+      applyDockBottomMetrics({ bottom: cfg.dockBottom, height: cfg.dockBottom ? 52 : 0 });
+    }
     applyEraserSettings(cfg);
   } catch (err) {
     console.error("[ink] 读取设置失败", err);
@@ -1705,6 +1738,7 @@ listen("request-load", async (event) => {
 const captureOverlay = document.getElementById("captureOverlay");
 const capRect = document.getElementById("capRect");
 const capTag = document.getElementById("capTag");
+const capCancelLink = document.getElementById("capCancelLink");
 const capTools = document.getElementById("capTools");
 const capBtnSave = document.getElementById("capBtnSave");
 const capBtnCancel = document.getElementById("capBtnCancel");
@@ -1718,6 +1752,8 @@ let capShotUrl = null;      // 进入框选时抓的整屏原图（遮罩未显�
 let capPrevThrough = true;  // 框选前的穿透态，结束后还原
 let capSel = null;          // 已确定的选区（视口 CSS px）：{ x, y, w, h }
 let capDrag = null;         // 正在进行的拖拽会话
+/** 黑板框选期间是否临时隐藏了 dock 工具栏窗口（finishCapture 必须对称恢复）。 */
+let capDockHidden = false;
 
 /** 命中区 → 鼠标光标。 */
 const CAP_CURSOR = {
@@ -1876,6 +1912,13 @@ async function finishCapture() {
   // 黑板底栏属于 ink 窗口：抓帧前被临时藏起来了，框选结束必须还原
   // （否则插完图整条底栏都不见了）。
   if (blackboard) setBbBarVisible(true);
+  // 黑板框选时临时隐藏的 dock 工具栏窗口：任何退出路径都必须恢复
+  if (capDockHidden) {
+    capDockHidden = false;
+    await invoke("set_dock_capture_hidden", { hidden: false }).catch((err) =>
+      invoke("js_log", { msg: `[ink] 恢复 dock 工具栏失败：${err}` }).catch(() => {})
+    );
+  }
 }
 
 /** 「取消」按钮 / Esc / pointercancel 共用：退出且不做任何事。 */
@@ -1905,7 +1948,18 @@ async function beginCapture(mode) {
   //    Rust 用 WDA_EXCLUDEFROMCAPTURE 把整个 ink 窗口从捕获面剔除，连框选覆盖层
   //    和底栏都不可能入镜。ink 窗口本身不隐藏，覆盖层还要收指针事件。
   const peek = blackboard && mode === "shot";
-  if (peek) setBbPeek(true);
+  if (peek) {
+    setBbPeek(true);
+    // 🔴 黑板态【添加新截图】必须把 dock 工具栏窗口也一起临时藏起来：
+    //    否则它贴在屏幕底部还亮着，用户会误以为已经退出黑板模式。
+    //    只藏 ink 自己的底栏不够——工具栏是另一个窗口。
+    try {
+      await invoke("set_dock_capture_hidden", { hidden: true });
+      capDockHidden = true;
+    } catch (err) {
+      invoke("js_log", { msg: `[ink] 隐藏 dock 工具栏失败：${err}` }).catch(() => {});
+    }
+  }
   try {
     await setThrough(false);
     capShotUrl = await invoke("capture_screen", { excludeInk: peek });
@@ -1915,7 +1969,6 @@ async function beginCapture(mode) {
     if (mode === "ai") emit("ai-capture-result", { cancel: true }).catch(() => {});
     return;
   }
-  capTag.textContent = "拖拽框选区域 · Esc 取消";
   renderCapSel();
   captureOverlay.classList.add("on");
 }
@@ -1982,10 +2035,16 @@ async function insertShot() {
 capBtnSave.addEventListener("click", () => saveShotAndClose());
 capBtnCancel.addEventListener("click", () => cancelCapture());
 capBtnInsert.addEventListener("click", () => insertShot());
+// 提示条里的「取消」是 WinUI 下划线链接，点它等同取消框选（Esc 仍可用）
+if (capCancelLink) capCancelLink.addEventListener("click", (e) => {
+  e.stopPropagation();
+  cancelCapture();
+});
 
 captureOverlay.addEventListener("pointerdown", (e) => {
   if (!captureMode) return;
   if (capTools.contains(e.target)) return; // 浮条上的按钮自己接管
+  if (capTag.contains(e.target)) return;   // 「取消」下划线链接自己接管，别起新框
   const x = e.clientX;
   const y = e.clientY;
   const hit = capHit(x, y);
@@ -2121,6 +2180,7 @@ const bbSave = document.getElementById("bbSave");
 const bbMoreWrap = document.getElementById("bbMoreWrap");
 const bbMoreBtn = document.getElementById("bbMoreBtn");
 const bbMoreMenu = document.getElementById("bbMoreMenu");
+const bbExitTip = document.getElementById("bbExitTip");
 const bbAddShot = document.getElementById("bbAddShot");
 // 12-18 黑板分页控件（右下角贴边 [<][n/N][> 或 +]）
 const bbPagerWrap = document.getElementById("bbPagerWrap");
@@ -2247,17 +2307,35 @@ function setBbPeek(on) {
   document.body.classList.toggle("bbPeek", on);
 }
 
+/** 黑板「退出」确认气泡：有内容/更改时点退出先弹它（不直接清空）。
+ *  再次点「退出」才真退出；点任意空白只关闭气泡并吞掉这次点击。 */
+function closeBbExitTip() {
+  if (bbExitTip) bbExitTip.classList.remove("on");
+}
+function showBbExitTip() {
+  if (bbExitTip) bbExitTip.classList.add("on");
+}
+/** 黑板任一页是否有内容（笔迹或贴图）——决定退出时要不要先提醒会丢笔迹。 */
+function blackboardHasChanges() {
+  if (strokes.length || bbImages.length) return true;
+  return bbPages.some(
+    (p) => (p.strokes && p.strokes.length > 0) || (p.bbImages && p.bbImages.length > 0)
+  );
+}
+
 /** 12-18 折叠后的「更多」flyout 菜单（含原来的 保存/添加截图/退出/黑板设置）。
  *  与设置抽屉互斥（同为 z=9），与 ^ 菜单的旧逻辑合流到这里。 */
 function closeBbMoreMenu() {
   bbMoreMenu.classList.remove("on");
   bbMoreBtn.setAttribute("aria-expanded", "false");
+  closeBbExitTip();
 }
 function toggleBbMoreMenu() {
   const on = !bbMoreMenu.classList.contains("on");
   if (on) closeBbPanel();          // 与设置抽屉互斥（同为 z=9）
   bbMoreMenu.classList.toggle("on", on);
   bbMoreBtn.setAttribute("aria-expanded", String(on));
+  if (!on) closeBbExitTip();
 }
 
 /** 黑板底色唯一来源是文件开头声明的 `bbBgColor`（11-15 起可在抽屉里改）。
@@ -2964,6 +3042,7 @@ async function exitBlackboard() {
   // 退出即回到单屏世界：pan / scale / 平移会话全部复位（内容已清空，不用 bake）。
   setView(0, 0, 1);
   panGesture = null;
+  closeBbExitTip();
   redraw();
   // 退出必须按「进黑板之前」的穿透态还原；日志打实际值，真机可直接核对（issue #1）。
   const restoredThrough = bbPrevThrough;
@@ -3113,6 +3192,8 @@ bbPageNext.addEventListener("click", (e) => {
 bbMoreMenu.addEventListener("click", (e) => {
   const btn = e.target.closest("button");
   if (!btn) return;
+  // 点其它菜单项时：气泡随之收起（仅「退出」首次点击保留菜单并弹确认气泡）
+  if (btn.id !== "bbExit") closeBbExitTip();
   // 「保存笔迹」的三种方式：含图片（主项）/ 仅笔迹 / 截图保存
   if (btn.dataset.save === "ink-only") { closeBbMoreMenu(); saveBlackboard(false); return; }
   if (btn.dataset.save === "screenshot") { closeBbMoreMenu(); saveBlackboardScreenshot(); return; }
@@ -3123,8 +3204,19 @@ bbMoreMenu.addEventListener("click", (e) => {
     case "bbAddShot": closeBbMoreMenu(); beginCapture("shot"); break;
     // 【黑板设置】展开卡片抽屉（11-15）；独立设置窗口仍由 dock「更多 → 设置」进。
     case "bbSettings": closeBbMoreMenu(); toggleBbPanel(); break;
-    // 【退出】退出黑板（原左栏入口）。
-    case "bbExit": closeBbMoreMenu(); exitBlackboard(); break;
+    // 【退出】有内容时先弹确认气泡（不直接清空）；菜单保持打开，再点一次才真退出。
+    case "bbExit":
+      if (bbExitTip && bbExitTip.classList.contains("on")) {
+        closeBbMoreMenu();
+        exitBlackboard();
+      } else if (blackboardHasChanges()) {
+        showBbExitTip();
+        invoke("js_log", { msg: "[ink] 黑板退出：有内容，弹出丢失笔迹提醒" }).catch(() => {});
+      } else {
+        closeBbMoreMenu();
+        exitBlackboard();
+      }
+      break;
   }
 });
 
@@ -3190,13 +3282,25 @@ setBbMode("board");
 document.body.dataset.borderless = borderlessBlackboard ? "on" : "off";
 document.body.dataset.pan = "0,0";
 
-// 点「更多」入口以外的地方收起 flyout 菜单与设置抽屉；落笔（点在画布/图片上）同样会收。
+// 点「更多」入口以外的地方收起 flyout 菜单、设置抽屉与退出气泡。
+// 🔴 用捕获阶段：canvas / 浮条上的 pointerdown 若有 stopPropagation，冒泡监听会收不到；
+//    且要赶在落笔前处理。退出气泡打开时，点空白只关闭气泡并吞掉这次点击（避免误画）。
 window.addEventListener("pointerdown", (e) => {
+  if (bbExitTip && bbExitTip.classList.contains("on")) {
+    const inside = bbExitTip.contains(e.target) || bbMoreMenu.contains(e.target) || bbMoreBtn.contains(e.target);
+    if (!inside) {
+      closeBbExitTip();
+      closeBbMoreMenu();
+      e.stopPropagation();
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+  }
   if (bbMoreMenu.classList.contains("on") && !bbMoreWrap.contains(e.target)) closeBbMoreMenu();
   if (bbPanel.classList.contains("on") && !bbPanel.contains(e.target) && !bbMoreWrap.contains(e.target)) {
     closeBbPanel();
   }
-});
+}, true);
 
 // 框选截图的「插入」= 黑板入口：黑板没开就先开，然后把选区图贴上去。
 listen("screenshot-insert", async (event) => {

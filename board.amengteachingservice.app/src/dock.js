@@ -536,6 +536,10 @@ function fitToContent(delay = 20, pin = null) {
     }).catch(() => {});
     // 尺寸/位置变了 → 让批注层重新挖洞（见 syncHole 说明）
     syncHole();
+    // 贴底居中时把工具条占用的真实高度告诉批注层：那边据此把 toast 提示上移，
+    // 避免提示气泡压在工具栏下面（两个窗口各自算会因缩放/显隐而对不上）。
+    const bottomH = bottomMode ? (dockEl.offsetHeight || 0) : 0;
+    emit("dock-bottom-metrics", { bottom: bottomMode, height: bottomH }).catch(() => {});
   }, delay);
 }
 
@@ -1440,6 +1444,13 @@ document.addEventListener("dragstart", (e) => e.preventDefault());
 
 // 托盘里的「设置」：直接把设置面板拉出来（和「更多」里的入口走同一条路）
 listen("open-settings", () => openSettings());
+
+// 🔴 12-18 跨窗口点击：工具栏窗口收到任何 pointerdown 时通知批注层，
+// 让那边开着的「更多」flyout / 退出提示气泡自动收起（原生 pointerdown 只在本窗口，
+// 点工具栏按钮时 ink 完全收不到，菜单会一直悬在屏幕上）。
+document.addEventListener("pointerdown", () => {
+  emit("other-window-pointerdown").catch(() => {});
+}, true);
 
 // 启动即「收起」状态。收起 = 让路，所以同步进入穿透 + 隐藏墨迹，
 // 与手动点球收起的行为完全一致，避免「默认态」和「收起来的态」含义不同。

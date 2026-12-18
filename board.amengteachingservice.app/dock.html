@@ -368,6 +368,10 @@
        但 #stack 还 bottom:14px + 窗口高多算 GUTTER ⇒ 条底下肉眼可见 14px 悬空）。
        悬浮球隐藏后 #bar 右端也不再预留球位，左右对称才真正居中。 */
     #stack.bottom-mode { right: 0; bottom: 0; }
+    /* 🔴 12-18 修「贴底居中时弹窗把工具栏往侧边顶」：底部模式窗口按内容宽居中，
+       弹窗（色板 322px / 滑块 260px）比工具条宽 ⇒ #stack 变宽后工具条若仍
+       flex-end 就会偏到右侧。底部模式把子项改水平居中，工具条永远压在窗口中线。 */
+    #stack.bottom-mode { align-items: center; }
     #stack.bottom-mode #bar { padding-right: 4px; }
     /* 底部模式：悬浮球不粘工具栏，直接隐藏（球的临时 50% 状态仍由 --orb-scale 记着） */
     #stack.orb-hidden #orb { display: none; }
@@ -380,7 +384,7 @@
        如果只是 opacity:0，那它仍占着高度，窗口会白大一圈。 */
     .popover {
       display: none;
-      padding: 12px;
+      padding: calc(12px * var(--ui-scale));
       background: var(--surface-strong);
       border: 0.5px solid var(--stroke);
       border-radius: var(--radius-card);
@@ -394,11 +398,13 @@
       from { opacity: 0; transform: translateY(6px); }
       to { opacity: 1; transform: translateY(0); }
     }
-    #popColor { width: 322px; }
-    #popClear { width: 260px; }
+    /* 弹窗宽度跟随 --ui-scale（与工具条 / 字号同一缩放基准），
+       小比例下不显得空，大比例下触控格不挤。 */
+    #popColor { width: calc(322px * var(--ui-scale)); }
+    #popClear { width: calc(260px * var(--ui-scale)); }
 
     /* 「更多」面板：3 列网格，图标在上文字在下 */
-    #more { width: 230px; }
+    #more { width: calc(230px * var(--ui-scale)); }
     .moreGrid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -564,7 +570,7 @@
 
     /* 草稿列表：点「加载」后列出历史记录供选择。
        保存时每份都是独立文件，所以列表可能很长——限高 + 滚动。 */
-    #draftList { width: 268px; }
+    #draftList { width: calc(268px * var(--ui-scale)); }
     .draftHead {
       display: flex;
       align-items: center;
@@ -666,19 +672,22 @@
       left: 50%; bottom: 8px;
       transform: translateX(-50%);
       max-width: calc(100% - 24px);
-      padding: 7px 12px;
-      border-radius: 10px;
-      background: var(--solid-1, #2D2D2D);
-      color: #fff;
+      padding: 8px 14px;
+      /* WinUI 圆角矩形（8px，与卡片同档），不再是圆角胶囊气泡 */
+      border-radius: 8px;
+      border: 0.5px solid var(--stroke-control);
+      background: var(--surface-strong);
+      color: var(--fg);
       font-size: 12px;
-      box-shadow: 0 4px 16px rgba(0,0,0,.24);
+      box-shadow: 0 6px 20px rgba(0,0,0,.18), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       opacity: 0; pointer-events: none;
       transition: opacity 0.16s var(--ease);
       z-index: 20;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     #dToast.show { opacity: 1; }
-    #dToast.err { background: var(--danger, #A32D2D); }
 
     /* 退出放映按钮：**默认隐藏**，仅 PPT 放映态显示（dock.js 的 syncPptExitBtn 加 .on）。
        隐藏用 display:none 而不是 visibility —— 后者仍占位，会让工具栏多出一段空白。 */
@@ -688,6 +697,9 @@
     /* ============================================================
        主题 / 风格档位：只覆盖令牌，不碰任何控件规则
        ============================================================ */
+
+    /* dToast 失败态沿用错误色；正常态已改成令牌驱动的圆角矩形 */
+    #dToast.err { background: var(--danger, #A32D2D); color: #fff; border-color: transparent; }
 
     /* 深色：给 <html> 加 data-theme="dark" 即生效（选择器不限 :root，
        挂在任意容器上也行，方便以后做分区主题）。
