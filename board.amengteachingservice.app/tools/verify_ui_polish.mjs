@@ -47,14 +47,14 @@ t("A4  「更多」/ 草稿列表宽度与弹窗内边距同样跟随缩放",
   && /\.popover \{[\s\S]{0,200}?padding: calc\(12px \* var\(--ui-scale\)\);/.test(dock));
 
 console.log("== B. 截图浮条 WinUI 化 ==");
-const capToolsCss = block(html, "#capTools {", 2200);
+const capToolsCss = block(html, "#capTools {", 3200);
 t("B1  #capTools 用令牌亚克力面 + 8px 圆角（无硬编码深灰）",
   /background: var\(--surface-strong\)/.test(capToolsCss)
   && /border-radius: 8px/.test(capToolsCss)
   && /backdrop-filter: blur/.test(capToolsCss)
   && !/rgba\(28, 28, 30/.test(capToolsCss));
-t("B2  按钮 44px 热区 + 图标在文字左侧（inline-flex + 8px gap + svg 尺寸）",
-  /#capTools button \{[\s\S]{0,420}?display: inline-flex;[\s\S]{0,160}?gap: 8px;[\s\S]{0,120}?min-height: var\(--ctl-size\);[\s\S]{0,700}?#capTools button svg \{[\s\S]{0,160}?width: var\(--bar-icon\)/.test(capToolsCss));
+t("B2  按钮热区随 --ctl-size、间距/内边距/图标随 --ui-scale + 图标在文字左侧",
+  /#capTools button \{[\s\S]{0,420}?display: inline-flex;[\s\S]{0,220}?gap: calc\(6px \* var\(--ui-scale\)\);[\s\S]{0,260}?min-height: var\(--ctl-size\);[\s\S]{0,300}?padding: 0 calc\(12px \* var\(--ui-scale\)\);[\s\S]{0,700}?#capTools button svg \{[\s\S]{0,160}?width: var\(--bar-icon\)/.test(capToolsCss));
 t("B3  主按钮走主题色令牌（hover/press 同步，深浅色随主题）",
   /#capTools button\.primary \{ background: var\(--accent\); color: var\(--on-accent\); \}/.test(capToolsCss)
   && /#capTools button\.primary:hover \{ background: var\(--accent-hover\); \}/.test(capToolsCss)
@@ -79,6 +79,13 @@ t("B7  ink.js 引入 theme.js 并跟随 settings-changed 的 theme/accent",
   /import \{ applyTheme, DEFAULT_SETTINGS \} from "\.\/theme\.js";/.test(js)
   && /function applyInkTheme\(cfg\)[\s\S]{0,400}?applyTheme\(\{ theme: inkTheme, accent: inkAccent \}\)/.test(js)
   && /typeof s\.theme === "string" \|\| typeof s\.accent === "string"\) applyInkTheme\(s\)/.test(js));
+t("B8  ink 尺寸令牌乘 --ui-scale；dock 经 dock-bottom-metrics 同步缩放倍率（跨窗同源）",
+  /applyScale\(scale\)[\s\S]{0,240}?currentUiScale = s;/.test(dockJs)
+  && /emit\("dock-bottom-metrics", \{ bottom: bottomMode, height: bottomH, scale: currentUiScale \}\)/.test(dockJs)
+  && /if \(payload && payload\.scale != null\) applyInkUiScale\(payload\.scale\);/.test(js)
+  && /function applyInkUiScale\(scale\)[\s\S]{0,260}?setProperty\("--ui-scale"/.test(js)
+  && /typeof s\.toolbarScale === "number"\) applyInkUiScale\(s\.toolbarScale \/ 100\)/.test(js)
+  && /--ui-scale: 1;[\s\S]{0,140}?--ctl-size: calc\(44px \* var\(--ui-scale\)\);[\s\S]{0,80}?--bar-icon: calc\(17px \* var\(--ui-scale\)\);/.test(html));
 
 console.log("== C. 截图提示条：下侧居中 + 可点击「取消」链接 ==");
 const capTagCss = block(html, "#capTag {", 1800);
@@ -121,7 +128,7 @@ t("D5  dock #dToast 改8px 圆角矩形 + 令牌色（失败态仍红）",
   /#dToast \{[\s\S]{0,520}?border-radius: 8px;[\s\S]{0,320}?background: var\(--surface-strong\);[\s\S]{0,160}?color: var\(--fg\);/.test(dock)
   && /#dToast\.err \{ background: var\(--danger, #A32D2D\); color: #fff;/.test(dock));
 t("D6  dock 广播停靠高度；ink 监听并切 body.dock-bottom + --dock-bottom-h",
-  /emit\("dock-bottom-metrics", \{ bottom: bottomMode, height: bottomH \}\)/.test(dockJs)
+  /emit\("dock-bottom-metrics", \{ bottom: bottomMode, height: bottomH, scale: currentUiScale \}\)/ .test(dockJs)
   && /listen\("dock-bottom-metrics",[\s\S]{0,120}?applyDockBottomMetrics/.test(js)
   && /document\.body\.classList\.toggle\("dock-bottom", bottom\)/.test(js)
   && /setProperty\("--dock-bottom-h"/.test(js));
@@ -139,23 +146,28 @@ t("E3  beginCapture 黑板 peek 时隐藏 dock（capDockHidden 记账）",
 t("E4  finishCapture 任何退出路径都对称恢复 dock",
   /async function finishCapture\(\)[\s\S]{0,900}?if \(capDockHidden\) \{[\s\S]{0,160}?capDockHidden = false;[\s\S]{0,200}?invoke\("set_dock_capture_hidden", \{ hidden: false \}\)/.test(js));
 
-console.log("== F. 黑板退出确认气泡 ==");
-t("F1  DOM #bbExitTip 文案「现在退出可能会丢失所有笔迹」在 #bbMoreWrap 内",
-  /<div id="bbExitTip" role="alert">现在退出可能会丢失所有笔迹<\/div>/.test(html)
+console.log("== F. 黑板退出确认卡片（独立圆角矩形：提示 + 退出按钮）==");
+t("F1  #bbExitTip 位于 #bbMoreWrap 内：提示文案 + #bbExitConfirm「退出」圆角矩形按钮",
+  /<div id="bbExitTip" role="alertdialog" aria-label="退出确认">\s*<span>现在退出可能会丢失所有笔迹<\/span>\s*<button id="bbExitConfirm" type="button">退出<\/button>\s*<\/div>/.test(html)
   && html.indexOf('id="bbMoreBtn"') < html.indexOf('id="bbExitTip"')
   && html.indexOf('id="bbExitTip"') < html.indexOf('id="bbPanel"'));
-t("F2  #bbExitTip 圆角矩形 WinUI 气泡（令牌面 / 阴影 / 8px / 默认藏 .on 显示）",
-  /#bbExitTip \{[\s\S]{0,300}?border-radius: 8px;[\s\S]{0,300}?background: var\(--surface-strong\);/.test(html)
-  && /#bbExitTip\.on \{ display: block; \}/.test(html));
+t("F2  #bbExitTip 锚在菜单位置（更多按钮上方）、独立圆角矩形；#bbExitConfirm 8px 圆角危险色按钮",
+  /#bbExitTip \{[\s\S]{0,260}?left: 0;[\s\S]{0,120}?bottom: calc\(100% \+ 8px\);[\s\S]{0,800}?border-radius: 12px;[\s\S]{0,500}?background: var\(--surface-strong\);/.test(html)
+  && /#bbExitTip\.on \{ display: flex; \}/.test(html)
+  && /#bbExitConfirm \{[\s\S]{0,520}?border-radius: 8px;[\s\S]{0,220}?background: var\(--danger\);/.test(html));
 t("F3  blackboardHasChanges 覆盖当前页与其它页的笔迹/贴图",
   /function blackboardHasChanges\(\)[\s\S]{0,260}?strokes\.length \|\| bbImages\.length[\s\S]{0,240}?bbPages\.some/.test(js));
-t("F4  点退出：有内容先 showBbExitTip（不直接清空、菜单保留）；再点退出才 exitBlackboard",
-  /case "bbExit":[\s\S]{0,220}?bbExitTip\.classList\.contains\("on"\)[\s\S]{0,180}?exitBlackboard\(\);[\s\S]{0,120}?else if \(blackboardHasChanges\(\)\) \{[\s\S]{0,120}?showBbExitTip\(\);/.test(js));
-t("F5  点任意空白只关闭气泡并吞掉这次点击（捕获阶段，不误画）",
-  /if \(bbExitTip && bbExitTip\.classList\.contains\("on"\)\) \{[\s\S]{0,420}?closeBbExitTip\(\);[\s\S]{0,120}?closeBbMoreMenu\(\);[\s\S]{0,120}?e\.stopPropagation\(\);[\s\S]{0,100}?e\.preventDefault\(\);/.test(js));
-t("F6  closeBbMoreMenu / exitBlackboard 都会收气泡（不残留）",
+t("F4  点退出：先收起更多菜单，有内容再弹确认卡片（不再保留菜单/二次点退出）",
+  /case "bbExit":[\s\S]{0,180}?closeBbMoreMenu\(\);[\s\S]{0,200}?if \(blackboardHasChanges\(\)\) \{[\s\S]{0,140}?showBbExitTip\(\);[\s\S]{0,180}?else \{[\s\S]{0,140}?exitBlackboard\(\);/.test(js)
+  && !/bbExitTip\.classList\.contains\("on"\)[\s\S]{0,120}?exitBlackboard\(\);/.test(js));
+t("F5  点 #bbExitConfirm 才关卡片 + 收菜单 + exitBlackboard",
+  /bbExitConfirm\.addEventListener\("click"[\s\S]{0,240}?closeBbExitTip\(\);[\s\S]{0,140}?closeBbMoreMenu\(\);[\s\S]{0,140}?exitBlackboard\(\);/.test(js));
+t("F6  点卡片外空白只关卡片并吞掉这次点击（不误画）",
+  /if \(bbExitTip && bbExitTip\.classList\.contains\("on"\)\) \{[\s\S]{0,360}?bbExitTip\.contains\(e\.target\) \|\| bbMoreBtn\.contains\(e\.target\)[\s\S]{0,240}?closeBbExitTip\(\);[\s\S]{0,140}?closeBbMoreMenu\(\);[\s\S]{0,140}?e\.stopPropagation\(\);[\s\S]{0,120}?e\.preventDefault\(\);/.test(js));
+t("F7  closeBbMoreMenu / toggleBbMoreMenu / exitBlackboard 都会收起卡片（不残留）",
   /function closeBbMoreMenu\(\)[\s\S]{0,200}?closeBbExitTip\(\);/.test(js)
-  && /function exitBlackboard\(\)[\s\S]{0,2200}?closeBbExitTip\(\);/.test(js));
+  && /function toggleBbMoreMenu\(\)[\s\S]{0,220}?closeBbExitTip\(\);/.test(js)
+  && /function exitBlackboard\(\)[\s\S]{0,2400}?closeBbExitTip\(\);/.test(js));
 
 console.log("== G. 更多菜单点其它地方自动收起 ==");
 t("G1  ink 用捕获阶段 window pointerdown 监听，点 bbMoreWrap 外即 closeBbMoreMenu",

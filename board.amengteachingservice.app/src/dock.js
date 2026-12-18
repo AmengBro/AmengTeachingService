@@ -539,7 +539,7 @@ function fitToContent(delay = 20, pin = null) {
     // 贴底居中时把工具条占用的真实高度告诉批注层：那边据此把 toast 提示上移，
     // 避免提示气泡压在工具栏下面（两个窗口各自算会因缩放/显隐而对不上）。
     const bottomH = bottomMode ? (dockEl.offsetHeight || 0) : 0;
-    emit("dock-bottom-metrics", { bottom: bottomMode, height: bottomH }).catch(() => {});
+    emit("dock-bottom-metrics", { bottom: bottomMode, height: bottomH, scale: currentUiScale }).catch(() => {});
   }, delay);
 }
 
@@ -594,8 +594,13 @@ let lastCollapsed = null;
  * 而两个调用方之后也不再走 fitToContent，于是窗口尺寸与内容脱节。现在函数末尾
  * 显式 fitToContent(0)，承诺才成立。改这段时别把那次调用删掉。
  */
+/** 当前工具栏缩放倍率（applyScale 写入）——随 dock-bottom-metrics 广播给 ink，
+ *  让批注层里的截图浮条 / 更多菜单 / 退出卡片与 dock 用同一套 --ui-scale。 */
+let currentUiScale = 1;
+
 function applyScale(scale) {
   const s = Math.max(0.5, Math.min(2, (Number(scale) || 100) / 100));
+  currentUiScale = s;
   document.documentElement.style.setProperty("--ui-scale", String(s));
   // 🔴 缩放改的是**所有尺寸 token** ⇒ 内容尺寸必然变，窗口必须重新贴合（2026-10-17 修）。
   //    旧代码这里什么都不做，只靠上面注释里那句「窗口贴合自动跟上」—— 实测那不成立：

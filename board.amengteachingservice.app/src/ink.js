@@ -1478,14 +1478,22 @@ listen("settings-changed", (event) => {
   if (typeof s.bbBgColor === "string") setBbBgColor(s.bbBgColor);
   if (typeof s.borderlessBlackboard === "boolean") setBorderlessBlackboard(s.borderlessBlackboard, false);
   if (typeof s.theme === "string" || typeof s.accent === "string") applyInkTheme(s);
+  if (typeof s.toolbarScale === "number") applyInkUiScale(s.toolbarScale / 100);
   applyEraserSettings(s);
 });
 
 // 工具栏贴底居中（dockBottom / 黑板置底 / PPT 置底）时，toast 提示要上移避开工具栏。
 // 高度由 dock 实际量好广播过来（缩放变化会变，不能在 ink 写死一个数）。
+// 同一个广播顺带带 --ui-scale（toolbarScale）：以前只有 dock 缩放、ink 的 --ctl-size
+// 固定 44px ⇒ 调小工具栏后截图浮条等比工具栏明显偏大（12-18 反馈「插入三按键偏大」）。
+function applyInkUiScale(scale) {
+  const s = Math.max(0.5, Math.min(2, Number(scale) || 1));
+  document.documentElement.style.setProperty("--ui-scale", String(s));
+}
 function applyDockBottomMetrics(payload) {
   const bottom = !!(payload && payload.bottom);
   const h = Number(payload && payload.height) || 0;
+  if (payload && payload.scale != null) applyInkUiScale(payload.scale);
   document.body.classList.toggle("dock-bottom", bottom);
   document.documentElement.style.setProperty("--dock-bottom-h", `${Math.max(0, Math.round(h))}px`);
 }
@@ -1620,6 +1628,8 @@ async function doAutoFreeze() {
     if (cfg && typeof cfg.bbBgColor === "string") setBbBgColor(cfg.bbBgColor);
     if (cfg && typeof cfg.borderlessBlackboard === "boolean") setBorderlessBlackboard(cfg.borderlessBlackboard, false);
     applyInkTheme(cfg);
+    // 启动兜底：dock 的缩放广播可能也在脚本就绪前就发过，先按设置落一次 --ui-scale
+    applyInkUiScale((cfg && typeof cfg.toolbarScale === "number" ? cfg.toolbarScale : 100) / 100);
     if (cfg && typeof cfg.dockBottom === "boolean") {
       // 启动兜底：dock 的广播可能在脚本就绪前就发过，先按设置把提示上移状态落好
       applyDockBottomMetrics({ bottom: cfg.dockBottom, height: cfg.dockBottom ? 52 : 0 });
@@ -2181,6 +2191,7 @@ const bbMoreWrap = document.getElementById("bbMoreWrap");
 const bbMoreBtn = document.getElementById("bbMoreBtn");
 const bbMoreMenu = document.getElementById("bbMoreMenu");
 const bbExitTip = document.getElementById("bbExitTip");
+const bbExitConfirm = document.getElementById("bbExitConfirm");
 const bbAddShot = document.getElementById("bbAddShot");
 // 12-18 黑板分页控件（右下角贴边 [<][n/N][> 或 +]）
 const bbPagerWrap = document.getElementById("bbPagerWrap");
@@ -2307,8 +2318,9 @@ function setBbPeek(on) {
   document.body.classList.toggle("bbPeek", on);
 }
 
-/** 黑板「退出」确认气泡：有内容/更改时点退出先弹它（不直接清空）。
- *  再次点「退出」才真退出；点任意空白只关闭气泡并吞掉这次点击。 */
+/** 黑板「退出」确认卡片（12-18 修正）：有内容时在更多菜单点「退出」，
+ *  **菜单先收起**，原菜单位置弹出独立圆角矩形（提示文案 + 圆角矩形退出按钮）。
+ *  点按钮才真退出；点任意空白只关闭卡片并吞掉这次点击。 */
 function closeBbExitTip() {
   if (bbExitTip) bbExitTip.classList.remove("on");
 }
@@ -2332,10 +2344,10 @@ function closeBbMoreMenu() {
 }
 function toggleBbMoreMenu() {
   const on = !bbMoreMenu.classList.contains("on");
+  closeBbExitTip(); // 菜单与退出确认卡片同位置（更多按钮上方），互斥显示
   if (on) closeBbPanel();          // 与设置抽屉互斥（同为 z=9）
   bbMoreMenu.classList.toggle("on", on);
   bbMoreBtn.setAttribute("aria-expanded", String(on));
-  if (!on) closeBbExitTip();
 }
 
 /** 黑板底色唯一来源是文件开头声明的 `bbBgColor`（11-15 起可在抽屉里改）。
@@ -3204,20 +3216,25 @@ bbMoreMenu.addEventListener("click", (e) => {
     case "bbAddShot": closeBbMoreMenu(); beginCapture("shot"); break;
     // 【黑板设置】展开卡片抽屉（11-15）；独立设置窗口仍由 dock「更多 → 设置」进。
     case "bbSettings": closeBbMoreMenu(); toggleBbPanel(); break;
-    // 【退出】有内容时先弹确认气泡（不直接清空）；菜单保持打开，再点一次才真退出。
+    // 【退出】有内容时：**先收起菜单**，原菜单位置弹独立圆角矩形（提示 + 退出按钮），
+    // 点圆角矩形里的「退出」按钮才真退出（12-18 修正，不再是"再点一次菜单退出"）。
     case "bbExit":
-      if (bbExitTip && bbExitTip.classList.contains("on")) {
-        closeBbMoreMenu();
-        exitBlackboard();
-      } else if (blackboardHasChanges()) {
+      closeBbMoreMenu();            // 菜单收起；closeBbMoreMenu 内部先 closeBbExitTip
+      if (blackboardHasChanges()) {
         showBbExitTip();
-        invoke("js_log", { msg: "[ink] 黑板退出：有内容，弹出丢失笔迹提醒" }).catch(() => {});
+        invoke("js_log", { msg: "[ink] 黑板退出：有内容，菜单收起并弹出退出确认卡片" }).catch(() => {});
       } else {
-        closeBbMoreMenu();
         exitBlackboard();
       }
       break;
   }
+});
+// 退出确认卡片里的圆角矩形「退出」按钮：唯一真退出入口
+bbExitConfirm.addEventListener("click", (e) => {
+  e.stopPropagation();
+  closeBbExitTip();
+  closeBbMoreMenu();
+  exitBlackboard();
 });
 
 // 抽屉内部：模式 tab / 卡片折叠 / 背景色 / 无边开关 / 展台控制，全部委托到容器。
@@ -3287,7 +3304,9 @@ document.body.dataset.pan = "0,0";
 //    且要赶在落笔前处理。退出气泡打开时，点空白只关闭气泡并吞掉这次点击（避免误画）。
 window.addEventListener("pointerdown", (e) => {
   if (bbExitTip && bbExitTip.classList.contains("on")) {
-    const inside = bbExitTip.contains(e.target) || bbMoreMenu.contains(e.target) || bbMoreBtn.contains(e.target);
+    // 退出确认卡片：点卡片（含圆角矩形退出按钮）或「更多」按钮本身不拦；
+    // 其余任意位置只关卡片并吞掉这次点击（菜单此时已收起）。
+    const inside = bbExitTip.contains(e.target) || bbMoreBtn.contains(e.target);
     if (!inside) {
       closeBbExitTip();
       closeBbMoreMenu();

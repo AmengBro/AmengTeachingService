@@ -68,8 +68,8 @@ t("A18 主题色与 dock.html 逐字一致",
 const bbBase = (html.match(/\.bbTbBtn\s*\{[\s\S]*?\}/) || [""])[0];
 t("A19 按钮基类用浅色亚克力 var(--surface)，不再是深灰方块",
   /background:\s*var\(--surface\)/.test(bbBase) && !/rgba\(28, 28, 30/.test(bbBase));
-t("A20 44px 热区基准与 dock 的 --ctl-size 同源",
-  hasHtml(/--ctl-size:\s*44px;/) && /--ctl-size:\s*calc\(44px \* var\(--ui-scale\)\)/.test(dock));
+t("A20 44px 热区基准与 dock 的 --ctl-size 同源（两边都乘 --ui-scale）",
+  hasHtml(/--ctl-size:\s*calc\(44px \* var\(--ui-scale\)\);/) && /--ctl-size:\s*calc\(44px \* var\(--ui-scale\)\)/.test(dock));
 t("A21 焦点环用主题色（dock --focus-color 同源）",
   hasHtml(/outline:\s*2px solid var\(--accent\)/));
 t("A22 #bbMoreBtn（左下角「更多」）用强调色实填 + 反白",

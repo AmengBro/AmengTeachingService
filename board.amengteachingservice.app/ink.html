@@ -129,6 +129,9 @@
       --accent: #1D9E75;
       --accent-hover: #17886A;
       --accent-press: #137458;
+      --danger: #C43E3E;
+      --danger-hover: #D14B4B;
+      --danger-press: #A83232;
       --fg: #1A1A1A;
       --fg-secondary: #5F5E5A;
       --on-accent: #FFFFFF;
@@ -144,8 +147,9 @@
       --fill-press: rgba(0, 0, 0, 0.085);
       --radius-pill: 999px;
       --radius-control: 4px;
-      --ctl-size: 44px;
-      --bar-icon: 17px;
+      --ui-scale: 1;
+      --ctl-size: calc(44px * var(--ui-scale));
+      --bar-icon: calc(17px * var(--ui-scale));
       --fast: 0.167s;
       --ease: cubic-bezier(0, 0, 0, 1);
       --press-scale: 0.96;
@@ -262,30 +266,56 @@
     #bbMoreMenu.on { display: flex; }
     .bbMenuSep { height: 0.5px; margin: 4px 6px; background: var(--stroke-control); }
 
-    /* 黑板「退出」确认气泡（12-18）：有更改时点退出先弹它，不直接清空。
-       放在「更多」按钮右侧（菜单留在上方可再次点退出确认）；
-       WinUI 圆角矩形 + 令牌面，深色模式自动适配。点任意空白处关闭。 */
+    /* 黑板「退出」确认卡片（12-18 修正）：**独立圆角矩形**，不再挂在更多按钮右侧。
+       操作：更多菜单点「退出」→ 菜单收起 → 原菜单位置（更多按钮上方）出现本卡片：
+       提示文案 + 圆角矩形（危险色实填）「退出」按钮；点按钮才真退出，
+       点任意空白只关卡片并吞掉这次点击。深浅色跟随 [data-theme]，尺寸随 --ui-scale。 */
     #bbExitTip {
       position: absolute;
-      left: calc(100% + 10px);
-      bottom: 0;
+      left: 0;
+      bottom: calc(100% + 8px);
       display: none;
-      padding: 10px 14px;
-      max-width: 240px;
+      align-items: center;
+      gap: calc(12px * var(--ui-scale));
+      padding: calc(10px * var(--ui-scale)) calc(12px * var(--ui-scale))
+        calc(10px * var(--ui-scale)) calc(14px * var(--ui-scale));
       border: 0.5px solid var(--stroke-control);
-      border-radius: 8px;
+      border-radius: 12px;
       background: var(--surface-strong);
       color: var(--fg);
       box-shadow: 0 8px 26px rgba(0, 0, 0, 0.24), inset 0 1px 0 var(--highlight);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-      font-size: 13px;
-      line-height: 1.45;
+      font-size: calc(13px * var(--ui-scale));
+      line-height: 1.4;
       white-space: nowrap;
       z-index: 9;
     }
-    #bbExitTip.on { display: block; }
+    #bbExitTip.on { display: flex; }
+    #bbExitConfirm {
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: var(--ctl-size);
+      padding: 0 calc(18px * var(--ui-scale));
+      border: 0;
+      border-radius: 8px;
+      background: var(--danger);
+      color: var(--on-accent);
+      font-family: inherit;
+      font-size: inherit;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
+    }
+    #bbExitConfirm:hover { background: var(--danger-hover); }
+    #bbExitConfirm:active { background: var(--danger-press); transform: scale(var(--press-scale)); }
+    #bbExitConfirm:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 
     /* 菜单条目：44px 热区、图标左文字右（WinUI flyout 行） */
     .bbMenuItem {
@@ -697,8 +727,8 @@
       position: absolute;
       display: none;
       align-items: center;
-      gap: 6px;
-      padding: 6px;
+      gap: calc(4px * var(--ui-scale));
+      padding: calc(5px * var(--ui-scale));
       border-radius: 8px;
       background: var(--surface-strong);
       border: 0.5px solid var(--stroke-control);
@@ -712,11 +742,11 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
+      gap: calc(6px * var(--ui-scale));
       min-height: var(--ctl-size);
-      padding: 0 16px;
+      padding: 0 calc(12px * var(--ui-scale));
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-      font-size: 13px;
+      font-size: calc(13px * var(--ui-scale));
       line-height: 1;
       border: 0.5px solid transparent;
       border-radius: var(--radius-control);
@@ -882,9 +912,13 @@
       <span>更多</span>
     </button>
 
-    <!-- 黑板「退出」确认气泡：有未保存内容时点退出先弹它（不直接清空），
-         再次点菜单里的「退出」才真退出；点任意空白处只关闭气泡（且吞掉这次点击，避免误画）。 -->
-    <div id="bbExitTip" role="alert">现在退出可能会丢失所有笔迹</div>
+    <!-- 黑板「退出」确认卡片（独立圆角矩形）：菜单点「退出」→ 菜单收起 → 本卡片
+         出现在菜单位置（更多按钮上方），含提示文案 + 圆角矩形「退出」按钮；
+         点按钮才真退出，点任意空白只关卡片（且吞掉这次点击，避免误画）。 -->
+    <div id="bbExitTip" role="alertdialog" aria-label="退出确认">
+      <span>现在退出可能会丢失所有笔迹</span>
+      <button id="bbExitConfirm" type="button">退出</button>
+    </div>
 
     <!-- 黑板设置「卡片抽屉」（11-15 A萌菌口径）：黑板专属设置都收在这里，
          不再跳独立设置窗口；独立窗口仍由 dock「更多 → 设置」进入，只管全局项。
