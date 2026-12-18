@@ -75,7 +75,7 @@ console.log("【E】dock 前端：class 跟随后端状态，绕过旧设置项"
 t("E1  本地 pptAnnotOn 默认 false",
   /let pptAnnotOn = false/.test(dockJs));
 t("E2  applyPptBar 用 pptActive && !pptAnnotOn（不再读 settings.pptHideToolbar）",
-  /stack\.classList\.toggle\("ppt-hide-toolbar", pptActive && !pptAnnotOn\)/.test(dockJs)
+  /const hide = pptActive && !pptAnnotOn;[\s\S]{0,160}?stack\.classList\.toggle\("ppt-hide-toolbar", hide\)/.test(dockJs)
   && !/ppt-hide-toolbar", pptActive && settings\.pptHideToolbar/.test(dockJs));
 t("E3  dock 也监听 ppt-annotator-changed 并回调 applyPptBar",
   /listen\("ppt-annotator-changed"[\s\S]{0,300}?pptAnnotOn = on;[\s\S]{0,80}?applyPptBar\(\);/.test(dockJs));

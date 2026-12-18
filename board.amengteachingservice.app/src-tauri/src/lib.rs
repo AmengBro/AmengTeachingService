@@ -4093,6 +4093,10 @@ fn apply_annotator_visibility(app: &tauri::AppHandle, enable: bool) {
         for label in ["ink", "dock"] {
             if let Some(w) = handle.get_webview_window(label) {
                 let _ = w.show();
+                log::info!(
+                    "[PPT] 显示窗口 {label}：visible={}",
+                    w.is_visible().unwrap_or(false)
+                );
             }
         }
         // dock 是交互窗口、不做穿透，只需要补 ink。

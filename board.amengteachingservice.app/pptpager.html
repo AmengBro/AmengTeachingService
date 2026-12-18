@@ -35,7 +35,8 @@
       gap: 4px;
       padding: 0 6px;
       border-radius: 12px;
-      background: color-mix(in srgb, #ffffff 88%, var(--accent) 12%);
+      /* 12-19：提高透明度（原 88% 接近实心，挡课件）；保留主题色淡染 + 模糊兜底可读性 */
+      background: color-mix(in srgb, color-mix(in srgb, #ffffff 86%, var(--accent) 14%) 58%, transparent);
       -webkit-backdrop-filter: blur(18px) saturate(1.6);
       backdrop-filter: blur(18px) saturate(1.6);
       box-shadow:
@@ -111,7 +112,8 @@
       inset: 0;
       display: none;
       flex-direction: column;
-      background: color-mix(in srgb, #F3F3F3 94%, var(--accent) 6%);
+      /* 12-19：同样提高透明度（原 94% 实心遮住课件） */
+      background: color-mix(in srgb, color-mix(in srgb, #F3F3F3 94%, var(--accent) 6%) 72%, transparent);
       -webkit-backdrop-filter: blur(20px) saturate(1.5);
       backdrop-filter: blur(20px) saturate(1.5);
       box-shadow:
@@ -143,6 +145,11 @@
       padding: 9px;
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+      /* 🔴 12-19 修「缩略图上下被挤压」：网格容器高度固定（flex 拉伸 + overflow 滚动），
+         auto 行在内容超高时会被压缩去凑容器高度（格子被压扁、点不准）。
+         max-content 让每行严格按格子 16:9 的高度排，超出就交给 overflow-y 滚动。 */
+      grid-auto-rows: max-content;
+      align-items: start;
       gap: 8px;
       align-content: start;
     }

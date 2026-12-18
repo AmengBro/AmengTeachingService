@@ -122,13 +122,23 @@ let pptAnnotOn = false;
  *  放映一律默认隐藏（窗口也被后端 hide），只有点了「内部批注器」才让 #dock 可见。
  *  否则会出现「后端 show 了窗口、CSS class 还藏着 #dock ⇒ 球出不来」的自相矛盾。 */
 function applyPptBar() {
-  stack.classList.toggle("ppt-hide-toolbar", pptActive && !pptAnnotOn);
+  const hide = pptActive && !pptAnnotOn;
+  const changed = stack.classList.contains("ppt-hide-toolbar") !== hide;
+  stack.classList.toggle("ppt-hide-toolbar", hide);
   // 「退出放映」按钮的显隐也收敛在这里 —— 与 ppt-hide-toolbar 同源，
   // 因为两者都是"仅放映态"的可见性，放一起就不会出现
   // 「工具栏藏了但退出按钮还杵着」这类自相矛盾的状态。
   // ⚠️ 反过来也要注意：ppt-hide-toolbar 生效时整个 #dock 被 display:none，
   // 所以这个按钮**也会跟着一起消失** —— 那正是「翻页小窗里还有一枚」的意义。
   pptExit.classList.toggle("on", pptActive);
+  // 🔴 12-19 修「点内部批注器后没有显示工具栏」：
+  //   进放映时 applyPptState 先调 fitToContent(0)（setTimeout 0），随后 applyPptBar
+  //   同步加上 ppt-hide-toolbar ⇒ 定时器量到的 #stack 是 display:none 后的 0×0，
+  //   fit_dock 按 60px 下限把 dock 窗口缩成 60×60 物理像素（300% 下 ≈ 20px 逻辑，
+  //   等于看不见）。之后点「内部批注器」只摘 class、没人重新贴合窗口 ⇒ 窗口一直
+  //   是 60×60，工具栏怎么都出不来。所以显隐一旦翻转就必须重新量内容贴合窗口。
+  //   （隐藏分支的 fitToContent 会被自身守卫跳过，只保留窗口原尺寸。）
+  if (changed) fitToContent(0);
 }
 
 // 后端在「进放映 / 退出放映 / 点内部批注器」三条路径都会广播，这里统一同步。
@@ -515,6 +525,10 @@ function syncHole() {
 function fitToContent(delay = 20, pin = null) {
   clearTimeout(sizeTimer);
   sizeTimer = setTimeout(() => {
+    // 🔴 12-19：PPT 隐藏工具栏期间不要量尺寸 —— #dock 是 display:none，#stack 量到 0×0，
+    //     fit_dock 会按 60px 下限把 dock 窗口缩成 60×60（之后点内部批注器窗口再也回不来）。
+    //     隐藏态保持原窗口尺寸即可，重新显示时 applyPptBar 会调 fitToContent 重新贴合。
+    if (stack.classList.contains("ppt-hide-toolbar")) return;
     // 🔴 12-18 黑板模式真贴底：底部模式下 #stack 死贴窗口边（CSS bottom:0/right:0），
     //    窗口尺寸不再 + GUTTER，否则窗口底边在屏幕底、条底下仍悬 14px。
     const g = bottomMode ? 0 : GUTTER;
