@@ -199,7 +199,8 @@ t("C25 折叠后没有残留 .bbBarBtn 胶囊规则；.bbMenuItem / #bbMoreBtn �
 
 console.log("== E. 11-14 issue #1 / #2 / #3 ==");
 t("E1  setThrough 同步记账 throughOn（在第一个 await 之前）",
-  /async function setThrough\(on\) \{[\s\S]{0,900}?throughOn = on;[\s\S]{0,300}?await invoke\("set_click_through"/.test(js));
+  /async function setThrough\(on\) \{[\s\S]{0,900}?throughOn = on;[\s\S]{0,300}?await pushInkSelThrough\(on\)/.test(js)
+  && /function pushInkSelThrough\(enable\) \{[\s\S]{0,300}?invoke\("set_click_through", \{ enable \}\)/.test(js));
 t("E2  insertShot 先 await finishCapture 再发 screenshot-insert",
   /async function insertShot\(\)[\s\S]{0,1600}?await finishCapture\(\);[\s\S]{0,300}?emit\("screenshot-insert"/.test(js));
 t("E3  取消 / 保存 / 抓屏失败三条还原链都 await finishCapture",

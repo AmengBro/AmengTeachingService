@@ -184,6 +184,37 @@ t("H7 全选走 selectionBounds（setInkSelection 内）",
 t("H8 套索走 lassoSelectStrokes", /lassoSelectStrokes\(/.test(ink));
 t("H9 选区渲染走 selectionScreenRect", /selectionScreenRect\(/.test(ink));
 
+// ── J. 普通透明层穿透接管（12-19 报障：普通模式下无法正常全选/套索）──
+console.log("== J. 普通模式穿透接管 ==");
+t("J1  接管函数存在且临时关穿透 + 显墨迹",
+  /function enterInkSelCapture\(\) \{[\s\S]{0,600}?pushInkSelThrough\(false\)/.test(ink)
+  && /function enterInkSelCapture\(\) \{[\s\S]{0,600}?canvas\.style\.opacity = "1"/.test(ink));
+t("J2  还原按工具+黑板态收敛回不变式",
+  /function restoreInkSelThrough\(\) \{[\s\S]{0,400}?const want = tool === "select" && !blackboard/.test(ink)
+  && /pushInkSelThrough\(want\)/.test(ink));
+t("J3  穿透写入走串行链（setThrough 也并入）",
+  /function pushInkSelThrough\(enable\) \{[\s\S]{0,300}?invoke\("set_click_through", \{ enable \}\)/.test(ink)
+  && /async function setThrough\(on\) \{[\s\S]{0,900}?await pushInkSelThrough\(on\)/.test(ink));
+t("J4  接管刻意的副作用：不广播 click-through（不触发自动冻结）",
+  !/function enterInkSelCapture\(\) \{[\s\S]{0,700}?emit\("click-through"/.test(ink));
+t("J5  ink-select-action 不再要求黑板",
+  !/if \(!blackboard \|\| tool !== "select"\) return;/.test(ink)
+  && /listen\("ink-select-action"[\s\S]{0,400}?if \(tool !== "select"\) return;/.test(ink));
+t("J6  全选分支先接管", /if \(action === "all"\) \{[\s\S]{0,260}?enterInkSelCapture\(\)/.test(ink));
+t("J7  套索分支接管并保持待命",
+  /inkSelArmed = true;[\s\S]{0,200}?showToast\("拖动画出套索/.test(ink)
+  && /enterInkSelCapture\(\);\s*\n\s*inkSelArmed = true;/.test(ink));
+t("J8  pointerdown 拦截放宽到普通接管态",
+  /tool === "select" && \(blackboard \|\| inkSelCapturing\)/.test(ink));
+t("J9  选区框渲染不再限定黑板",
+  !/if \(!blackboard \|\| !inkSelBox\)/.test(ink) && /if \(!inkSelBox\) \{ inkSelBoxEl\.classList\.remove/.test(ink));
+t("J10 清选区/空命中/手掌抢占/进黑板都还原穿透",
+  /function clearInkSelection\(\) \{[\s\S]{0,400}?restoreInkSelThrough\(\)/.test(ink)
+  && /套索没圈到笔迹/.test(ink) && /restoreInkSelThrough\(\); \/\/ 一次性动作没成/.test(ink)
+  && /function abortInkSelSession\(\) \{[\s\S]{0,600}?if \(!selectedStrokes\.length\) restoreInkSelThrough\(\)/.test(ink)
+  && /async function enterBlackboard\(\) \{[\s\S]{0,300}?clearInkSelection\(\);[\s\S]{0,120}?bbPrevThrough = throughOn/.test(ink));
+t("J11 Esc 可清选区", /e\.key === "Escape" && \(inkSelCapturing \|\| inkSelArmed \|\| inkSelBox\)/.test(ink));
+
 console.log("== I. 语法 ==");
 for (const f of ["src/ink-select.js", "src/ink.js", "src/dock.js", "tools/verify_ink_select.mjs"]) {
   const r = spawnSync(process.execPath, ["--check", path.join(APP, f)], { encoding: "utf8" });

@@ -233,6 +233,16 @@ let inkSelDrag = null;
 let lassoDrag = null;
 let inkSelArmed = false;
 /**
+ * 普通透明层下「选择 = 系统穿透」，ink 窗口一个指针事件都收不到 ⇒ 全选 / 套索 /
+ * 选框缩放全部无从触发（12-19 报障）。选区会话期间临时把穿透摘掉，用完还原。
+ * 见 enterInkSelCapture / restoreInkSelThrough 的详细注释。
+ */
+let inkSelCapturing = false;
+/** 接管前 canvas 的 opacity（让路态墨迹是隐的，选笔迹时必须看得见）。 */
+let inkSelPrevOpacity = "1";
+/** set_click_through 的串行链：clear→enter 连发时不许后发先到把穿透写反。 */
+let inkSelThroughChain = Promise.resolve();
+/**
  * 被清掉的笔画快照栈。
  *
  * 清屏要能撤销，就必须把「清掉的那一批」留下来——
@@ -1006,6 +1016,54 @@ function scheduleCaptionRefresh() {
 // 所有坐标：笔迹 points / inkSelBox 用世界坐标；命中与 DOM 摆位用屏幕坐标。
 const INK_SEL_GRAB = 12; // 手柄命中外扩（CSS px），与图片 BB_GRAB 同口径
 
+/** set_click_through 排进串行链：clear→enter 连发时不许后发先到把穿透写反。返回是否成功。 */
+function pushInkSelThrough(enable) {
+  inkSelThroughChain = inkSelThroughChain
+    .then(() => invoke("set_click_through", { enable }).then(() => true))
+    .catch((err) => {
+      invoke("js_log", { msg: `[ink] 笔迹选区切换穿透 enable=${enable} 失败：${err}` }).catch(() => {});
+      return false; // 链保持 resolved，后续写入不会被卡死
+    });
+  return inkSelThroughChain;
+}
+
+/**
+ * 12-19 报障：普通透明层「选择」= 系统穿透（WS_EX_TRANSPARENT|LAYERED），ink 窗口
+ * 一个指针事件都收不到 ⇒ 全选出的选框点不动、套索根本画不出来。修法与「框选截图」
+ * 同思路：选区会话期间临时摘掉穿透，用完收敛回不变式。
+ *
+ * 刻意**不发** `click-through` 广播：那条会触发自动冻结铺底图、改调试窗文案，
+ * 而这里只是「临时接管指针」，用户看到的工具语义（选择 / 穿透）没变，dock 的
+ * 悬浮球样式也不该跟着抖。挖洞是 SetWindowRgn 持久区域，关穿透不影响 dock 可点性。
+ */
+function enterInkSelCapture() {
+  if (inkSelCapturing || !throughOn) return; // 本来就非穿透（冻结 / 黑板）无需接管
+  inkSelCapturing = true;
+  throughOn = false;                        // 同步记账（同 setThrough 的教训）
+  inkSelPrevOpacity = canvas.style.opacity || "1";
+  canvas.style.opacity = "1";              // 让路态墨迹是隐的，选笔迹必须看得见
+  pushInkSelThrough(false).then((ok) => {
+    // IPC 没写进去就别把记账卡在「已接管」——否则穿透一直是开的，选区还是点不动。
+    if (!ok) {
+      inkSelCapturing = false;
+      throughOn = tool === "select" && !blackboard;
+      canvas.style.opacity = inkSelPrevOpacity;
+    }
+  });
+  invoke("js_log", { msg: "[ink] 笔迹选区：临时接管穿透 enable=false，墨迹显出" }).catch(() => {});
+}
+
+/** 会话结束：按「工具 + 黑板态」收敛回不变式（不是死记 prev，切工具竞态也自洽）。 */
+function restoreInkSelThrough() {
+  if (!inkSelCapturing) return;
+  inkSelCapturing = false;
+  const want = tool === "select" && !blackboard; // 与 dock 的 applyToolPenetration 同一口径
+  throughOn = want;
+  canvas.style.opacity = inkSelPrevOpacity;
+  pushInkSelThrough(want);
+  invoke("js_log", { msg: `[ink] 笔迹选区：还原穿透 enable=${want}` }).catch(() => {});
+}
+
 /** 中断套索 / 选区拖动会话，摘掉挂在 window 上的 move/up 监听（手掌抢占、翻页都走它）。 */
 function abortInkSelSession() {
   lassoDrag = null;
@@ -1016,6 +1074,8 @@ function abortInkSelSession() {
     window.removeEventListener("pointercancel", onInkSelDragEnd);
     inkSelDrag = null;
   }
+  // 手掌抢占把「套索待命」掐了、又还没有选区 ⇒ 别把穿透卡在关闭态。
+  if (!selectedStrokes.length) restoreInkSelThrough();
 }
 
 /** 清空笔迹选区并隐藏选框；redraw 由调用方按需再做（这里统一做一次，省得漏）。 */
@@ -1025,6 +1085,7 @@ function clearInkSelection() {
   selectedStrokes = [];
   inkSelBox = null;
   if (inkSelBoxEl) inkSelBoxEl.classList.remove("on");
+  restoreInkSelThrough();
   if (had) redraw();
 }
 
@@ -1041,7 +1102,8 @@ function setInkSelection(list) {
 /** 把世界包围盒换成屏幕框，摆到 #inkSelBox（纯视觉、不接事件）。 */
 function renderInkSelBox() {
   if (!inkSelBoxEl) return;
-  if (!blackboard || !inkSelBox) { inkSelBoxEl.classList.remove("on"); return; }
+  // 12-19：普通透明层也能选笔迹（临时接管穿透），不再要求 blackboard。
+  if (!inkSelBox) { inkSelBoxEl.classList.remove("on"); return; }
   const r = selectionScreenRect(inkSelBox, panX, panY, viewScale);
   if (!r) { inkSelBoxEl.classList.remove("on"); return; }
   inkSelBoxEl.style.left = Math.round(r.x) + "px";
@@ -1159,6 +1221,7 @@ function finishLasso(e) {
     setInkSelection(hit);
     invoke("js_log", { msg: `[ink] 套索圈选 ${hit.length} 条笔迹（路径 ${s.path.length} 点）` }).catch(() => {});
   } else {
+    restoreInkSelThrough(); // 一次性动作没成 ⇒ 立刻让路回去，别把穿透卡在关闭态
     redraw();
     showToast("套索没圈到笔迹");
   }
@@ -1285,8 +1348,9 @@ canvas.addEventListener("pointerdown", (e) => {
   // 选区会话进行中：别的手指落下只记账，不另起平移/手势，避免两套 move 抢同一批点。
   // （手掌已在上面抢先处理，这里 return 不会挡住大橡皮。）
   if (lassoDrag || inkSelDrag) return;
-  // 只在「黑板 + select + 非右键」生效：普通透明层 select 是穿透态，事件本不该到这。
-  if (blackboard && tool === "select" && !eraserGesture && e.button !== 2) {
+  // 黑板（本来就不穿透）或普通层已临时接管穿透时都生效；
+  // 普通层未接管 = 仍是系统穿透，事件本来也到不了这里（末尾有兜底忽略）。
+  if (tool === "select" && (blackboard || inkSelCapturing) && !eraserGesture && e.button !== 2) {
     // 套索待命（dock 点了「套索」）：这一笔画套索，不写墨、不平移。
     if (inkSelArmed) {
       inkSelArmed = false;
@@ -1604,20 +1668,29 @@ listen("tool-change", (event) => {
 
 /**
  * dock「选择」二次点击卡的一次性动作（12-19）：全选当前页笔迹 / 待命套索。
- * 两者都只在黑板 + 选择工具下有意义；卡片点完即收（dock 侧负责），工具不变。
+ * 黑板与普通透明层**都**支持：普通层是穿透态，靠 enterInkSelCapture() 临时
+ * 摘掉穿透才能收指针（12-19 报障「普通模式下无法正常全选、套索」）。
+ * 卡片点完即收（dock 侧负责），工具不变。
  */
 listen("ink-select-action", (event) => {
   const action = event && event.payload;
   if (action !== "all" && action !== "lasso") return;
-  if (!blackboard || tool !== "select") return;
+  if (tool !== "select") return;
   if (action === "all") {
     if (!strokes.length) { showToast("本页还没有笔迹"); return; }
+    enterInkSelCapture();
     setInkSelection(strokes.slice());
     invoke("js_log", { msg: `[ink] 全选笔迹 ${strokes.length} 条` }).catch(() => {});
   } else {
-    // 套索待命：清掉旧选区，下一次落笔即开始画套索。
-    clearInkSelection();
+    // 套索待命：就地清掉旧选区但**保持穿透接管**（走 clearInkSelection 会先还原
+    // 再接管，中间那一瞬窗口是穿透的，紧接着落笔会丢事件）。
+    abortInkSelSession();
+    selectedStrokes = [];
+    inkSelBox = null;
+    if (inkSelBoxEl) inkSelBoxEl.classList.remove("on");
+    enterInkSelCapture();
     inkSelArmed = true;
+    redraw();
     showToast("拖动画出套索，圈选笔迹（不必闭合）");
   }
 });
@@ -1817,7 +1890,9 @@ async function setThrough(on) {
   //    放在第一个 await 之前，调用方读到的永远是这次调用的目标值。
   throughOn = on;
   try {
-    await invoke("set_click_through", { enable: on });
+    // 12-19：与笔迹选区的临时接管共用同一条串行链，保证「还原 → 进黑板关穿透」
+    // 这类连发不会后发先到，把黑板写成穿透态。
+    if (!await pushInkSelThrough(on)) throw new Error("set_click_through 失败，详见文件日志");
     await emit("click-through", on);
     // 穿透开启 = 用户要去操作底下的窗口了，工具栏的面板这时只会碍事
     if (on) notifyPanelsCollapse();
@@ -2418,6 +2493,12 @@ captureOverlay.addEventListener("pointercancel", () => {
 });
 
 window.addEventListener("keydown", (e) => {
+  // 笔迹选区会话优先于其它 Esc 语义：清掉选区并还原穿透（若键盘焦点在 ink 窗口）。
+  // 普通层是 no-activate 窗口，Esc 未必收得到 ⇒ 主退出路径仍是「点选框外 / 切工具」。
+  if (e.key === "Escape" && (inkSelCapturing || inkSelArmed || inkSelBox)) {
+    clearInkSelection();
+    return;
+  }
   if (captureMode && e.key === "Escape") cancelCapture();
   else if (e.key === "Escape") closeBbMoreMenu();
   if (e.key === "Escape" && !captureMode) closeBbPanel();
@@ -3268,6 +3349,9 @@ function addBbImage(dataUrl, layoutFn = layoutBbImage) {
  */
 async function enterBlackboard() {
   if (blackboard) return;
+  // 12-19：普通层的笔迹选区是「临时接管穿透」态，直接进黑板会让 bbPrevThrough
+  // 记成 false ⇒ 退出黑板永远穿不透。先按普通层不变式收敛回来再记账。
+  clearInkSelection();
   blackboard = true;
   bbPrevThrough = throughOn;
   bbBg.style.background = bbBgColor;
