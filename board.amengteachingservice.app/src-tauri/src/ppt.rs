@@ -297,7 +297,7 @@ pub fn post_escape(hwnd: HWND) {
 /// Windows PowerShell 5.1 读无 BOM 脚本时按**系统 ANSI(GBK)** 解码，
 /// 中文注释的多字节序列在 GBK 下会把**行尾换行吃掉**，导致下一行代码被并进注释，
 /// 于是整体花括号失衡 → 脚本 **parse error** → 进程秒退 → `GetActiveObject` 从未执行
-/// → COM 永远回 `0|0`（页码恒 1/9、翻页无反应）。所以：
+/// → COM 永远回 `0|0`（页码恒 ?/?、翻页无反应）。所以：
 ///   1) 脚本内容只用 ASCII（中文说明一律写在 Rust 的 // 注释里，不放进来）；
 ///   2) 写文件时额外加 UTF-8 BOM（双保险，将来万一误加非 ASCII 也不会再翻车）。
 /// `$app` 跨命令缓存，COM 对象失效（放映关闭 / 程序退出）时自动重新解析 ProgID。
@@ -363,45 +363,48 @@ while($true){
     if(-not $alive){ $app=$null }
   }
   if(-not $app){ $app=Resolve-App }
-  if($app){
-    $w=Get-Show $app
-    if($w){
-      switch -Regex ($cmd){
-        '^goto\s+(\d+)$'{
-          $n=[int]$Matches[1]
-          try{ $w.View.GotoSlide($n) }catch{}
-        }
-        # 🔴🔴 **next 必须先走动画，动画播完才换页**（2026-10-18 紧急修复）。
-        #
-        # 病根（A萌菌实机报「最后一页的 PPT 动画会被跳过，导致点击翻页直接
-        # 退出 PPT 放映」）：原先直接 `$w.View.Next()`，而 MSDN 对该方法的
-        # 定义是 "Displays the slide immediately following the slide that's
-        # currently displayed" —— **它跳过动画直接换页**。
-        # ⇒ 任何一页的动画都会被一次点击跳过；末页更糟：动画没播就换页失败，
-        #   配合 Rust 侧的"cur>=tot 即 exit"判定，直接退出放映。
-        #
-        # 正解：本页还有点没播（click < clickN）时走 `GotoClick(click+1)`
-        # （官方语义 "Plays an animation associated with a specified mouse
-        #   click and any animations that follow"），播完了才 `Next()`。
-        # 这与用户按键盘 → 的行为完全一致。
-        'next'{
-          $ci=0;$cn=0
-          try{$ci=$w.View.GetClickIndex()}catch{}
-          try{$cn=$w.View.GetClickCount()}catch{}
-          if($ci -lt 0){$ci=0}
-          if($cn -lt 0){$cn=0}
-          if($cn -gt 0 -and $ci -lt $cn){
-            try{ $w.View.GotoClick($ci+1) }catch{ try{ $w.View.Next() }catch{} }
-          } else {
-            try{ $w.View.Next() }catch{}
-          }
-        }
-        'prev'{ try{ $w.View.Previous() }catch{} }
-        'exit'{ try{ $w.View.Exit() }catch{} }
+  $w=$null
+  if($app){ $w=Get-Show $app }
+  if($w){
+    switch -Regex ($cmd){
+      '^goto\s+(\d+)$'{
+        $n=[int]$Matches[1]
+        try{ $w.View.GotoSlide($n) }catch{}
       }
+      # 🔴🔴 **next 必须先走动画，动画播完才换页**（2026-10-18 紧急修复）。
+      #
+      # 病根（A萌菌实机报「最后一页的 PPT 动画会被跳过，导致点击翻页直接
+      # 退出 PPT 放映」）：原先直接 `$w.View.Next()`，而 MSDN 对该方法的
+      # 定义是 "Displays the slide immediately following the slide that's
+      # currently displayed" —— **它跳过动画直接换页**。
+      # ⇒ 任何一页的动画都会被一次点击跳过；末页更糟：动画没播就换页失败，
+      #   配合 Rust 侧的"cur>=tot 即 exit"判定，直接退出放映。
+      #
+      # 正解：本页还有点没播（click < clickN）时走 `GotoClick(click+1)`
+      # （官方语义 "Plays an animation associated with a specified mouse
+      #   click and any animations that follow"），播完了才 `Next()`。
+      # 这与用户按键盘 → 的行为完全一致。
+      'next'{
+        $ci=0;$cn=0
+        try{$ci=$w.View.GetClickIndex()}catch{}
+        try{$cn=$w.View.GetClickCount()}catch{}
+        if($ci -lt 0){$ci=0}
+        if($cn -lt 0){$cn=0}
+        if($cn -gt 0 -and $ci -lt $cn){
+          try{ $w.View.GotoClick($ci+1) }catch{ try{ $w.View.Next() }catch{} }
+        } else {
+          try{ $w.View.Next() }catch{}
+        }
+      }
+      'prev'{ try{ $w.View.Previous() }catch{} }
+      'exit'{ try{ $w.View.Exit() }catch{} }
     }
     [Console]::Out.WriteLine((Read-State $app))
   } else {
+    # Get-Show 失败：丢掉缓存的 $app，下一条命令重新从 ROT 解析。
+    # 否则换文件/重开 PPT 后旧实例的引用会被一直攥着（$app.Version 仍可读），
+    # 永远拿不到新放映窗口。
+    $app=$null
     [Console]::Out.WriteLine('0|0|0')
   }
 }
@@ -832,11 +835,15 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-/// 常驻 PowerShell worker：持有一个 powershell 子进程的 stdin / stdout。
+/// 常驻 PowerShell worker：持有一个 powershell 子进程的 stdin 与 stdout 读线程。
+///
+/// stdout 不能继续用阻塞 `read_line()`：PPT 在切换 / 启动瞬间 COM 调用可能卡住，
+/// 那会让整个 COM 轮询线程永远卡在读管道上，既不报错也不重试。
+/// 现改为独立线程读行 → mpsc 通道，`request` 用 `recv_timeout` 等，超时即判定失败。
 struct PptWorker {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
-    stdout: std::io::BufReader<std::process::ChildStdout>,
+    rx: std::sync::mpsc::Receiver<String>,
 }
 
 /// 杀掉并丢弃 worker。
@@ -983,26 +990,65 @@ fn spawn_worker() -> Option<PptWorker> {
             return None;
         }
     };
+    // stdout 交给独立读线程逐行送入通道：主循环用 recv_timeout 等回复，
+    // PowerShell/COM 卡死时可以超时返回并重拉 worker，而不是永久阻塞。
+    let (line_tx, line_rx) = channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(stdout);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if line_tx.send(line).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
     Some(PptWorker {
         child,
         stdin,
-        stdout: std::io::BufReader::new(stdout),
+        rx: line_rx,
     })
 }
 
+/// 单次 worker 请求的超时（毫秒）。超过即视为本次读取页面失败：
+/// 杀掉旧 worker（清掉可能卡死/陈化的 COM 引用），由主循环自动重拉重试。
+/// 冷启动 PowerShell 约 1s，3s 足够覆盖正常启动，同时避免卡死 10 秒以上。
+const WORKER_REPLY_TIMEOUT_MS: u64 = 3000;
+
 impl PptWorker {
-    /// 发一条命令并等回一行 `在放映|当前页|总页`。worker 已死 / 管道断开返回 None（调用方重建）。
+    /// 杀掉当前 worker 子进程并等待回收（超时 / 管道失败时调用，避免僵尸进程）。
+    fn terminate(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// 发一条命令并等回一行 `在放映|当前页|总页`。默认带 3s 超时。
+    /// worker 已死 / 管道断开 / 读取超时都返回 None（调用方重建并重试）。
+    fn request(&mut self, cmd: &str) -> Option<(bool, i32, i32, i32, i32)> {
+        self.request_with_timeout(cmd, Duration::from_millis(WORKER_REPLY_TIMEOUT_MS))
+    }
+
+    /// 带自定义超时的请求实现（单测/探针可验证超时分支）。
     ///
     /// 🔴 原先每个失败点都是 `.ok()?`，只让上层看到"worker 没了"，看不到是
     ///    「进程已退出」「管道写不进去」还是「读超时」—— 这三者的处置完全不同
     ///    （见 2026-10-11 真机排查：日志只有一句"启动失败"，无从下手）。
-    /// 发一条命令并等回一行。worker 已死 / 管道断开返回 None（调用方重建）。
     ///
     /// 返回 `(在放映, 当前页, 总页, 动画点击索引, 动画点击总数)`。
     /// 后两段 2026-10-18 为修「末页动画被跳过、直接退出放映」而加
     /// （见 worker 脚本 Read-State 的注释）。
-    fn request(&mut self, cmd: &str) -> Option<(bool, i32, i32, i32, i32)> {
-        use std::io::{BufRead, Write};
+    fn request_with_timeout(
+        &mut self,
+        cmd: &str,
+        timeout: Duration,
+    ) -> Option<(bool, i32, i32, i32, i32)> {
+        use std::io::Write;
         // 先看进程是否还活着（异常退出时避免写管道直接报错）。
         match self.child.try_wait() {
             Ok(Some(st)) => {
@@ -1014,21 +1060,26 @@ impl PptWorker {
         }
         if let Err(e) = writeln!(self.stdin, "{}", cmd) {
             log::warn!("[PPT] 写 worker stdin 失败（cmd={cmd}）：{e}");
+            self.terminate();
             return None;
         }
         if let Err(e) = self.stdin.flush() {
             log::warn!("[PPT] flush worker stdin 失败（cmd={cmd}）：{e}");
+            self.terminate();
             return None;
         }
-        let mut line = String::new();
-        match self.stdout.read_line(&mut line) {
-            Ok(0) => {
-                log::warn!("[PPT] worker stdout 读到 EOF（cmd={cmd}）⇒ 进程已退出");
+        match self.rx.recv_timeout(timeout) {
+            Ok(line) => Some(parse_state(&line)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                log::warn!(
+                    "[PPT] 读取 worker 响应超时（cmd={cmd}，{}ms）⇒ 结束旧 worker，等待自动重试",
+                    timeout.as_millis()
+                );
+                self.terminate();
                 None
             }
-            Ok(_) => Some(parse_state(&line)),
-            Err(e) => {
-                log::warn!("[PPT] 读 worker stdout 失败（cmd={cmd}）：{e}");
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                log::warn!("[PPT] worker stdout 读到 EOF / 通道断开（cmd={cmd}）⇒ 进程已退出");
                 None
             }
         }
@@ -1107,7 +1158,7 @@ pub fn start_watch(app: tauri::AppHandle) {
     // 翻页窗「加载后索要当前页码」的通道：两个翻页窗是「进放映后才动态创建」的，
     // 后端在创建窗口的同一轮就 emit 了首帧 ppt-state（带真实页码），但那时 WebView
     // 还没加载完脚本、监听尚未注册 → 这帧被丢掉；之后页码不变就不再发新帧，
-    // 窗口会永久停在 HTML 写死的 "1/9"。这里缓存最近一次状态，翻页窗一加载完
+    // 窗口会永久停在 HTML 写死的 "?/?"。这里缓存最近一次状态，翻页窗一加载完
     // 就 emit ppt-request-state，后端把最近状态回放过去，根治该竞态。
     let last_state = Arc::new(Mutex::new(None::<PptState>));
     let ls_reply = last_state.clone();
@@ -1191,6 +1242,16 @@ pub fn start_watch(app: tauri::AppHandle) {
         // 病根见下方「陈化检测」处的长注释：PowerShell 进程里缓存的 COM 代理
         // 会攥着上一个文件的 Presentation，`$app.Version` 探活验不到它。
         let mut stale_polls: u32 = 0;
+        // ── COM 页面读取失败：自动超时重试（12-19）──
+        // 解决「切换新 PPT 后 10 秒内开始放映，软件能启动但连接不到 COM」：
+        // 进放映后若一直读不到页面（worker 连不上 / 总页为 0 / 请求超时），
+        // 在超时窗口内每 2.5 秒重拉一次 worker 并立即重试读取，直到成功或超时。
+        const COM_READ_RETRY_TIMEOUT: Duration = Duration::from_secs(15);
+        const COM_READ_RETRY_RESTART_EVERY: Duration = Duration::from_millis(2500);
+        let mut com_retry_since: Option<std::time::Instant> = None;
+        let mut com_retry_last_restart = std::time::Instant::now();
+        let mut com_retry_restarts: u32 = 0;
+        let mut com_retry_gave_up = false;
         if worker.is_some() {
             log::info!("[PPT] 常驻 PowerShell COM worker 已启动");
         } else {
@@ -1428,6 +1489,7 @@ pub fn start_watch(app: tauri::AppHandle) {
 
             // M1：前台窗口探测
             let m1 = probe_foreground();
+            let m1_is_self = m1.process.eq_ignore_ascii_case("amengboard.exe");
 
             // 前台换窗口时记一行，专门用于实机校准「放映窗口长什么样」。
             let fg_key = format!("{}\u{1}{}", m1.process, m1.class_name);
@@ -1496,6 +1558,76 @@ pub fn start_watch(app: tauri::AppHandle) {
             };
             com_was_active = com_active;
 
+            // ─────────── COM 页面读取失败：自动超时重试（12-19）───────────
+            //
+            // 场景（A萌菌实机）：切换新 PPT 后 10 秒内开始放映，软件能启动、
+            // M1 也判定在放映，但 worker 里的 COM 还连着旧实例 / 尚未进 ROT：
+            //   · state 一直回 `0|0|0`（日志 worker=不可用）——旧代码不会重拉；
+            //   · 或 COM 调用卡住，阻塞 `read_line` 永远等不到回复。
+            //
+            // 现在：放映态下读取页面失败（COM 未拿到放映窗口 / 总页读不出 / 请求超时）
+            // 立即进入 10~15 秒自动重试窗口，每 2.5s 杀掉旧 worker 重拉一次，
+            // 重试成功即结束并打恢复日志；超过 15s 才停止强拉，回落键盘兜底。
+            // 单次请求卡死由 PptWorker::request 的 3s 超时兜住并杀掉旧进程。
+            let expecting_show = (m1.active && !m1_is_self) || fb_was_active;
+            let page_read_ok = com_active && total > 0;
+            if !expecting_show {
+                if com_retry_since.is_some() {
+                    com_retry_since = None;
+                    com_retry_restarts = 0;
+                    com_retry_gave_up = false;
+                }
+            } else if page_read_ok {
+                if let Some(since) = com_retry_since.take() {
+                    log::info!(
+                        "[PPT] COM 页面读取恢复：自动重试 {} 次成功，耗时 {}ms",
+                        com_retry_restarts,
+                        since.elapsed().as_millis()
+                    );
+                }
+                com_retry_restarts = 0;
+                com_retry_gave_up = false;
+            } else {
+                let now = std::time::Instant::now();
+                if com_retry_since.is_none() {
+                    com_retry_since = Some(now);
+                    com_retry_last_restart = now;
+                    com_retry_restarts = 0;
+                    com_retry_gave_up = false;
+                    log::warn!(
+                        "[PPT] 读取页面失败（在放映但 COM 未就绪，worker进程={}，页={}/{}），\
+                         开始自动超时重试（最长 {} 秒）",
+                        if worker.is_some() { "存在" } else { "无" },
+                        current,
+                        total,
+                        COM_READ_RETRY_TIMEOUT.as_secs()
+                    );
+                }
+                let elapsed = now.duration_since(com_retry_since.unwrap());
+                if elapsed >= COM_READ_RETRY_TIMEOUT {
+                    if !com_retry_gave_up {
+                        com_retry_gave_up = true;
+                        log::error!(
+                            "[PPT] COM 页面读取自动重试超时（{}ms，重拉 {} 次），\
+                             停止强拉，等待恢复或转入键盘兜底",
+                            elapsed.as_millis(),
+                            com_retry_restarts
+                        );
+                    }
+                } else if com_retry_last_restart.elapsed() >= COM_READ_RETRY_RESTART_EVERY {
+                    kill_worker(&mut worker);
+                    spawn_failures = 0;
+                    worker_gave_up = false;
+                    next_worker_retry = now;
+                    com_retry_last_restart = now;
+                    com_retry_restarts += 1;
+                    log::warn!(
+                        "[PPT] COM 读取页面自动重试（第 {} 次）：重拉 worker",
+                        com_retry_restarts
+                    );
+                }
+            }
+
             // ─────────── worker 陈化自愈（2026-10-18，A萌菌「重启程序就好」定论）───────────
             //
             // **病根**（10-17 真机日志取证，`amengboard.log`）：
@@ -1522,7 +1654,6 @@ pub fn start_watch(app: tauri::AppHandle) {
             //   · `worker=不可用`（in_show=0）说明是 COM 整体连不上，
             //     那是另一条已有路径（退避重试 / 键盘兜底），不该走这里；
             //   · 只有「窗口找到了却读不出页数」才是陈化的指纹。
-            let m1_is_self = m1.process.eq_ignore_ascii_case("amengboard.exe");
             if com_active && total <= 0 && m1.active && !m1_is_self {
                 stale_polls += 1;
             } else {
@@ -1582,7 +1713,6 @@ pub fn start_watch(app: tauri::AppHandle) {
             //    属于"看到了却没用"的典型。
             //    判据放在合并处（而不是改 detect()）：COM 与兜底两条线仍可能
             //    从真正的演示软件那里给出 true，不该被这条误伤。
-            let m1_is_self = m1.process.eq_ignore_ascii_case("amengboard.exe");
             let raw_active = (m1.active && !m1_is_self) || com_active || fb_now;
             // 上一轮是否在放映（用于「放映结束 ⇒ 重拉 worker」的边沿检测）。
             // 必须在状态块**之前**取：块内会把 `last` 更新成本轮状态。

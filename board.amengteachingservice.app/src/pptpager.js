@@ -48,7 +48,7 @@ import thumbPlaceholder from "./img/thumb-placeholder.png";
  * 【首帧竞态修复】翻页窗是「进放映后才动态创建」的，后端在创建窗口的同一轮
  * 就 emit 了首帧 ppt-state（带真实页码），但那时 WebView 还没加载完本脚本、
  * 监听还没注册 → 这帧被丢掉；之后只要页码不变就不再发新帧，
- * 窗口会永久停在 HTML 写死的 "1/9"。所以窗口一加载完就主动 emit ppt-request-state，
+ * 窗口会永久停在 HTML 写死的 "?/?"。所以窗口一加载完就主动 emit ppt-request-state，
  * 让后端把最近一次真实状态回放过来。
  *
  * ── 缩略图跳页面板 ──────────────────────────────────────────────
@@ -593,7 +593,7 @@ listen("ppt-state", (event) => {
       ? current + "/" + total
       : current > 0
       ? current + "/?"
-      : "1/9";
+      : "?/?";
   setLabel(label);
 
   // 🔴 **把"页数从哪来"如实标在页码按钮上**（2026-10-15）。
@@ -606,8 +606,9 @@ listen("ppt-state", (event) => {
   // 现在把状态写进 title（悬停可见）与副标题（页面模式下直接可见）：
   //   · 绿色   = COM 已连上，页数是真实的
   //   · 橙色   = 兜底模式：能翻页，但**总页未知、当前页是自己数的**
-  // ⚠️ 旧版这里写死 `total>0 ? … : "1/9"` —— 连"不知道"都不说，
-  //    那个 `1/9` 是 HTML 里的占位文字，用户会当成真实页码。
+  // ⚠️ 旧版这里写死 `total>0 ? … : 固定占位` —— 连"不知道"都不说，
+  //    那个占位文字是 HTML 里的写死值，用户会当成真实页码。
+  //    现在真实未知一律显示 `?/?`（当前页未知 / 总页未知）。
   const src = s.total_source || "none";
   const activeSrc = s.active_source || "none";
   const workerOk = s.com_worker_ok === true;

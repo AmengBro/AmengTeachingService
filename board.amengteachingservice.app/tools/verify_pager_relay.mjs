@@ -24,14 +24,14 @@ import { relayDecision, shouldYieldOnPeerOpen } from "../src/pager-relay.js";
  */
 export function simulate(leftSide, rightSide, backendEvent, maxRounds = 20) {
   const state = {
-    left: { label: "1/9", gridOpen: false },
-    right: { label: "1/9", gridOpen: false },
+    left: { label: "?/?", gridOpen: false },
+    right: { label: "?/?", gridOpen: false },
   };
   let relayed = 0;
   let rounds = 0;
 
   const label = (s) =>
-    s.total > 0 ? `${s.current}/${s.total}` : s.current > 0 ? `${s.current}/?` : "1/9";
+    s.total > 0 ? `${s.current}/${s.total}` : s.current > 0 ? `${s.current}/?` : "?/?";
 
   for (; rounds < maxRounds; rounds++) {
     let didSomething = false;
