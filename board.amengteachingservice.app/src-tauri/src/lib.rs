@@ -560,59 +560,136 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 数据根目录。候选顺序（逐级回退）：
-/// 1. `<可执行文件所在目录>\.amengboard` —— 绿色便携首选
-/// 2. `%USERPROFILE%\.amengboard` —— 用户目录（无管理员也一定可写）
+/// 本软件的目录名：数据在 atsdata 里也按这个「像本体一样」分门别类。
+const BOARD_APP_DIR_NAME: &str = "board.ats.app";
+/// 共享路径配置：位于软件目录（board.ats.app）的上一级（安装根目录）。
+const CONFIGS_FILE_NAME: &str = "configs.json";
+/// 所有软件数据的集装箱目录名（位于 configs.json 记录的父目录下）。
+const ATSDATA_DIR_NAME: &str = "atsdata";
+
+/// 软件目录（安装形态为 `{install_folder}\board.ats.app`）。
 ///
-/// 取「能创建且确实能写」的第一项并固定使用。
-/// 这样即使程序被丢进 `Program Files`（无写权限）、只读目录或中文路径下，
-/// 数据也能落到用户一定可写的位置，避免「起不来 / 静默崩溃 / 设置丢失」。
-///
-/// **刻意不用 AppData**（A萌菌明确反对）：回退只到「用户目录」为止，
-/// 不再往下探 LOCALAPPDATA —— 这一点 2026-09-19 再次确认。
-pub fn data_dir() -> PathBuf {
+/// 从 exe 所在目录向上找名为 `board.ats.app` 的祖先（支持 exe 在子目录里）；
+/// 开发期（`...\src-tauri\target\release\amengboard.exe`）找不到同名祖先时
+/// 直接以 exe 所在目录作为软件目录，保证行为确定、不四处乱猜。
+fn software_dir() -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
-    let candidates: Vec<PathBuf> = vec![
-        exe_dir.join(".amengboard"),
-        env_data_dir("USERPROFILE"),
-    ];
-    for dir in &candidates {
-        if dir_exists_or_creatable(dir) && probe_writable(dir) {
-            return dir.clone();
+    let mut cur: &std::path::Path = &exe_dir;
+    for _ in 0..4 {
+        if cur.file_name().and_then(|n| n.to_str()) == Some(BOARD_APP_DIR_NAME) {
+            return cur.to_path_buf();
+        }
+        match cur.parent() {
+            Some(p) => cur = p,
+            None => break,
         }
     }
-    // 极端情况（两条都写不进）：退回 exe 同级，至少路径存在，
-    // 真正的错误会在写 settings/draft 时暴露，而不是启动即崩。
-    candidates[0].clone()
+    exe_dir
 }
 
-/// 由环境变量拼出数据目录（变量缺失时退化为当前目录下的 .amengboard）。
-fn env_data_dir(key: &str) -> PathBuf {
-    std::env::var(key)
-        .map(|v| PathBuf::from(v).join(".amengboard"))
-        .unwrap_or_else(|_| PathBuf::from(".").join(".amengboard"))
+/// 安装根目录：软件目录的上一级（`{install_folder}`）。
+///
+/// 该目录下应同时存在各软件本体（`board.ats.app`、`com.ats.app` 等）、
+/// 共享路径配置 `configs.json` 与数据总目录 `atsdata`（默认）。
+pub fn install_folder() -> PathBuf {
+    software_dir()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(software_dir)
 }
 
-/// 目录已存在，或现在能创建出来。
-fn dir_exists_or_creatable(dir: &std::path::Path) -> bool {
-    dir.exists() || std::fs::create_dir_all(dir).is_ok()
+/// configs.json 的完整路径：`{install_folder}\configs.json`。
+fn configs_path() -> PathBuf {
+    install_folder().join(CONFIGS_FILE_NAME)
 }
 
-/// 轻量写探针：在目录里建一个临时文件再删掉，确认真的能写。
-/// `create_dir_all` 对「已存在但只读」的目录会返回 Ok（因为目录确实在），
-/// 所以必须再用一次真实写入兜底，否则只读目录会被误判为可用。
-fn probe_writable(dir: &std::path::Path) -> bool {
-    let probe = dir.join(".write_test");
-    match std::fs::write(&probe, b"") {
-        Ok(_) => {
-            let _ = std::fs::remove_file(&probe);
-            true
-        }
-        Err(_) => false,
+/// 从 configs.json 内容里取「atsdata 的父目录」原始字符串。
+///
+/// 约定主键为 `atsdata`（值 = atsdata 的父目录）；同时兼容常见别名，
+/// 也允许文件本身直接是一个 JSON 字符串。取不到返回 None（走默认安装目录）。
+fn pick_atsdata_parent(raw: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    match &v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Object(obj) => [
+            "atsdata",
+            "atsdata_parent",
+            "atsDataParent",
+            "atsData",
+            "atsdataPath",
+        ]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(|x| x.as_str()).map(|s| s.to_string())),
+        _ => None,
     }
+}
+
+/// 数据总目录的父目录：读 `{install_folder}\configs.json` 的路径。
+///
+/// - 文件不存在 / 解析失败 / 没有有效路径 ⇒ 默认 `{install_folder}`；
+/// - 相对路径按 `{install_folder}` 解析；绝对路径原样使用；
+/// - 约定记录的是「atsdata 的父目录」，所以实际 atsdata = 本函数结果 + `\atsdata`。
+///
+/// 目录是否存在与可写由安装器提前处理；程序这里不做 `%USERPROFILE%` 回退，
+/// 也不使用 AppData。
+fn atsdata_parent() -> PathBuf {
+    static PARENT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PARENT
+        .get_or_init(|| {
+            let install = install_folder();
+            let path = configs_path();
+            let text = match std::fs::read_to_string(&path) {
+                Ok(t) => t,
+                Err(_) => return install,
+            };
+            let Some(raw) = pick_atsdata_parent(&text)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            else {
+                log::warn!(
+                    "[配置] {} 未提供有效的 atsdata 路径，使用默认安装目录 {}",
+                    path.display(),
+                    install.display()
+                );
+                return install;
+            };
+            let p = PathBuf::from(&raw);
+            if p.is_absolute() {
+                p
+            } else if raw == "." {
+                install
+            } else {
+                install.join(&raw)
+            }
+        })
+        .clone()
+}
+
+/// 所有软件数据的总目录：`<configs.json 记录的父目录>\atsdata`。
+pub fn atsdata_dir() -> PathBuf {
+    atsdata_parent().join(ATSDATA_DIR_NAME)
+}
+
+/// 本软件的配置 / 日志 / 草稿 / 截图等全部数据根：
+/// `<configs.json 记录的父目录>\atsdata\board.ats.app`。
+///
+/// 默认 configs.json 缺省 ⇒ `{install_folder}\atsdata\board.ats.app`，
+/// 与 `{install_folder}\com.ats.app` 同级布局（数据按软件目录名分门别类）。
+/// 目录由安装器提前创建并保证可写；这里仅尽力 `create_dir_all`，失败也不回退，
+/// 后续读写会如实报错（不再使用 `.amengboard` / `%USERPROFILE%` / AppData）。
+pub fn data_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = atsdata_dir().join(BOARD_APP_DIR_NAME);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            log::warn!("[配置] 创建数据目录失败（{}）：{e}", dir.display());
+        }
+        dir
+    })
+    .clone()
 }
 
 /// 日志目录：`<数据根>\logs`。
@@ -1287,6 +1364,11 @@ fn config_report() -> String {
         lines.push(slim);
     }
     lines.push(format!("settings.json → {}", settings_path().display()));
+    lines.push(format!(
+        "数据根 → {}（configs.json：{}）",
+        data_dir().display(),
+        configs_path().display()
+    ));
 
     let (flat, unknown) = match read_app_config() {
         Some(cfg) => flatten_app_config(&cfg),
