@@ -24,6 +24,8 @@ import { fileURLToPath } from "node:url";
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const lib = fs.readFileSync(path.join(APP, "src-tauri/src/lib.rs"), "utf8");
+const atsIpc = fs.readFileSync(path.join(APP, "src-tauri/src/ats_ipc.rs"), "utf8");
+const speech = fs.readFileSync(path.join(APP, "src-tauri/src/speech.rs"), "utf8");
 
 let pass = 0, fail = 0;
 const t = (name, cond, extra = "") => {
@@ -60,10 +62,11 @@ t("B2 atsdata_parent 从 configs_path 读文件；缺失时默认 install_folder
 t("B3 无有效值记 warn 并回落 install；相对路径拼 install、'.' 等价 install、绝对路径原样",
   /未提供有效的 atsdata 路径，使用默认安装目录[\s\S]{0,120}?return install;/.test(lib)
   && /if p\.is_absolute\(\) \{\s*p\s*\} else if raw == "\." \{\s*install\s*\} else \{\s*install\.join\(&raw\)\s*\}/.test(lib));
-t("B4 atsdata_dir = atsdata_parent + atsdata",
-  /pub fn atsdata_dir\(\) -> PathBuf \{[\s\S]{0,120}?atsdata_parent\(\)\.join\(ATSDATA_DIR_NAME\)/.test(lib));
-t("B5 data_dir = atsdata_dir + app_dir_name()，OnceLock 缓存，创建失败仅 warn",
-  /pub fn data_dir\(\) -> PathBuf \{[\s\S]{0,160}?OnceLock<PathBuf>[\s\S]{0,160}?let dir = atsdata_dir\(\)\.join\(app_dir_name\(\)\);/.test(lib)
+t("B4 atsdata_dir = real_path(atsdata_parent + atsdata)（总目录是链接时解引用）",
+  /pub fn atsdata_dir\(\) -> PathBuf \{[\s\S]{0,200}?real_path\(&atsdata_parent\(\)\.join\(ATSDATA_DIR_NAME\)\)/.test(lib));
+t("B5 data_dir = real_path(atsdata_dir + app_dir_name())，OnceLock 缓存，链接解析有日志，创建失败仅 warn",
+  /pub fn data_dir\(\) -> PathBuf \{[\s\S]{0,180}?OnceLock<PathBuf>[\s\S]{0,420}?let raw = atsdata_dir\(\)\.join\(app_dir_name\(\)\);[\s\S]{0,140}?let dir = real_path\(&raw\);/.test(lib)
+  && /if dir != raw \{[\s\S]{0,260}?junction\/symlink，已解析为真实路径/.test(lib)
   && /create_dir_all\(&dir\)[\s\S]{0,120}?log::warn!\("\[配置\] 创建数据目录失败/.test(lib));
 t("B6 旧回退逻辑彻底移除（无 .amengboard / USERPROFILE / 写探针）",
   !/fn env_data_dir\(/.test(lib) && !/fn probe_writable\(/.test(lib) && !/fn dir_exists_or_creatable\(/.test(lib)
@@ -135,6 +138,37 @@ t("C8 数据分目录随本体实际名：长名装 → atsdata\\board.amengteac
 t("C9 开发默认数据根 = 工作空间根\\atsdata\\board.amengteachingservice.app（不再是 target/release/.amengboard）",
   resolveDataRoot("I:\\AmengTeachingService", null, appDirName("I:\\AmengTeachingService\\board.amengteachingservice.app"))
     === "I:\\AmengTeachingService\\atsdata\\board.amengteachingservice.app");
+
+console.log("== J. junction / symlink 路径解析（12-19）==");
+t("J1 真实路径解析：canonicalize 已存在目标；不存在时上溯最近存在祖先解析并拼回剩余层级；去掉 verbatim 前缀",
+  /pub fn real_path\(p: &std::path::Path\) -> PathBuf \{[\s\S]{0,700}?let abs = normalize_lexically\(abs\);[\s\S]{0,200}?std::fs::canonicalize\(&abs\)[\s\S]{0,100}?strip_verbatim_prefix\(c\)[\s\S]{0,700}?let Some\(name\) = cur\.file_name\(\) else \{ break \};[\s\S]{0,500}?std::fs::canonicalize\(&parent\)[\s\S]{0,220}?strip_verbatim_prefix\(c\)[\s\S]{0,220}?normalize_lexically\(out\)/.test(lib));
+t("J2 strip_verbatim_prefix 处理 \\\\?\\C:\\（VerbatimDisk）与 \\\\?\\UNC\\（VerbatimUNC）",
+  /fn strip_verbatim_prefix\(p: PathBuf\) -> PathBuf \{[\s\S]{0,700}?Prefix::VerbatimDisk\(drive\)[\s\S]{0,200}?drive as char[\s\S]{0,500}?Prefix::VerbatimUNC\(server, share\)/.test(lib));
+t("J3 normalize_lexically 去掉 CurDir、折叠 ParentDir（不弹掉根/盘符/前缀）",
+  /fn normalize_lexically\(p: PathBuf\) -> PathBuf \{[\s\S]{0,500}?Component::CurDir => \{\}[\s\S]{0,200}?Component::ParentDir => \{[\s\S]{0,160}?out\.file_name\(\)\.is_some\(\)[\s\S]{0,80}?out\.pop\(\);/.test(lib));
+t("J4 software_dir 只去 verbatim 前缀、刻意不解引用链接（保本体目录名/install_folder/configs 稳定）",
+  /fn software_dir\(\) -> PathBuf \{[\s\S]{0,900}?strip_verbatim_prefix\(d\.to_path_buf\(\)\)[\s\S]{0,900}?\n\}/.test(lib)
+  && /刻意不做 `real_path`[\s\S]{0,160}?app_dir_name\(\)/.test(lib)
+  && !/fn software_dir\(\) -> PathBuf \{[^}]*real_path\(/.test(lib));
+t("J5 absolutize 委托 real_path；白名单 bases 也 real_path（与写入目标的物理路径对齐）",
+  /fn absolutize\(path: &str\) -> Option<std::path::PathBuf> \{\s*Some\(real_path\(&std::path::PathBuf::from\(path\)\)\)\s*\}/.test(lib)
+  && /bases\.push\(real_path\(&up\)\);/.test(lib)
+  && /bases\.push\(real_path\(&raw\)\);/.test(lib)
+  && /bases\.push\(real_path\(&ai_dir\(\)\)\);/.test(lib)
+  && !/std::fs::canonicalize\(&up\)/.test(lib));
+t("J6 ats_home：ATS_HOME 与 exe 目录都经 crate::real_path（端点文件路径交给其他进程）",
+  /fn ats_home\(\) -> std::path::PathBuf \{[\s\S]{0,700}?crate::real_path\(std::path::Path::new\(trimmed\)\)[\s\S]{0,700}?let exe_dir = crate::real_path\(/.test(atsIpc));
+t("J7 外部程序路径：open_ai_window spawn 前 real_path；speech prog_dir / 加载 DLL 的 exe_dir 都 real_path",
+  /let exe = find_ai_exe\(\)[\s\S]{0,600}?let exe = real_path\(&exe\);[\s\S]{0,1200}?Command::new\(&exe\)/.test(lib)
+  && /fn prog_dir\(\) -> Result<PathBuf, String> \{[\s\S]{0,320}?Ok\(crate::real_path\(&dir\)\)/.test(speech)
+  && /let exe_dir = std::env::current_exe\(\)[\s\S]{0,320}?let exe_dir = crate::real_path\(&exe_dir\);/.test(speech));
+t("J8 数据路径的所有读者都从 data_dir() 派生（日志/草稿/截图/AI/联网/PPT 缩略图）",
+  /data_dir\(\)\.join\("logs"\)/.test(lib)
+  && /data_dir\(\)\.join\("stepfiles"\)/.test(lib)
+  && /data_dir\(\)\.join\("snapshots"\)/.test(lib)
+  && /data_dir\(\)\.join\("ai"\)/.test(lib)
+  && /data_dir\(\)\.join\("Websearch\.json"\)/.test(lib)
+  && /crate::data_dir\(\)\.join\("pptthumbs"\)/.test(fs.readFileSync(path.join(APP, "src-tauri/src/ppt.rs"), "utf8")));
 
 console.log(`RESULT ${pass}/${pass + fail}`);
 process.exit(fail ? 1 : 0);

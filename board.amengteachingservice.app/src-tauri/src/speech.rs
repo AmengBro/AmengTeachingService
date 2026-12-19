@@ -141,6 +141,7 @@ impl Api {
             .parent()
             .map(Path::to_path_buf)
             .ok_or_else(|| "程序目录不可用".to_string())?;
+        let exe_dir = crate::real_path(&exe_dir);
         let dll = exe_dir.join(LIB_SUBDIR).join("libvosk.dll");
 
         let module = unsafe {
@@ -1002,12 +1003,16 @@ fn resolve_model_for(dir: &Path, cfg: &Cfg) -> Result<Resolved, ResolveErr> {
 }
 
 /// 程序所在目录（exe 同级）。
+///
+/// 经 `real_path` 解开 junction / symlink 并去掉 `\\?\`：DLL 与模型路径交给
+/// 原生模块（Vosk 走 ANSI 路径 API），真实物理路径最稳妥。
 fn prog_dir() -> Result<PathBuf, String> {
-    std::env::current_exe()
-        .map_err(|e| format!("取程序目录失败：{e}"))?
+    let exe = std::env::current_exe().map_err(|e| format!("取程序目录失败：{e}"))?;
+    let dir = exe
         .parent()
         .map(Path::to_path_buf)
-        .ok_or_else(|| "程序目录不可用".to_string())
+        .ok_or_else(|| "程序目录不可用".to_string())?;
+    Ok(crate::real_path(&dir))
 }
 
 /// 仅检查 Vosk 组件（libvosk.dll）是否就位，**不加载**。

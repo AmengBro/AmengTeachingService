@@ -567,6 +567,105 @@ const ATSDATA_DIR_NAME: &str = "atsdata";
 /// 极端兜底用的正式长名（正常情况下软件目录名一定取得到）。
 const FALLBACK_APP_DIR_NAME: &str = "board.amengteachingservice.app";
 
+/// 去掉 Windows 的 verbatim 前缀：`\\?\C:\x` → `C:\x`，
+/// `\\?\UNC\server\share\x` → `\\server\share\x`。
+///
+/// `std::fs::canonicalize` 在 Windows 上总是返回带 `\\?\` 的路径。Rust 自己能
+/// 读写它，但 Node.js 和大量外部程序**不认**这种前缀；本程序要把真实路径交给
+/// 这些程序（以及写进配置/日志/命令行），所以必须还原成普通绝对路径。
+fn strip_verbatim_prefix(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut comps = p.components();
+        if let Some(Component::Prefix(pref)) = comps.next() {
+            match pref.kind() {
+                Prefix::VerbatimDisk(drive) => {
+                    let mut out = PathBuf::from(format!("{}:\\", drive as char));
+                    out.extend(comps);
+                    return out;
+                }
+                Prefix::VerbatimUNC(server, share) => {
+                    let mut out = PathBuf::from(format!(
+                        "\\\\{}\\{}",
+                        server.to_string_lossy(),
+                        share.to_string_lossy()
+                    ));
+                    out.extend(comps);
+                    return out;
+                }
+                _ => {}
+            }
+        }
+    }
+    p
+}
+
+/// 纯词法清理：去掉 `.`、折叠 `..`（不访问磁盘，不解析链接）。
+fn normalize_lexically(p: PathBuf) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in p.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // 只在上一段是普通目录名时回退；根 / 盘符 / 前缀不能被弹掉。
+                if out.file_name().is_some() {
+                    out.pop();
+                }
+            }
+            _ => out.push(comp.as_os_str()),
+        }
+    }
+    out
+}
+
+/// 解析为**真实物理路径**：解开路径上所有 junction / symlink（目录重解析点），
+/// 并去掉 `\\?\` 前缀，得到 Node.js 等外部程序也认得的普通绝对路径。
+///
+/// 为什么必须由本程序做：junction / symlink 只有本程序自己的路径解析能处理，
+/// 其它软件（尤其是 Node.js）不保证跟随这些目录链接；而本程序没有环境变量等
+/// 额外通道去通知它们，所以落盘/上报/打印出来的路径必须已经是真实路径。
+///
+/// - 目标已存在：`canonicalize` 直接拿到最终真实路径（解开所有层级上的链接）；
+/// - 目标不存在：向上找**最近存在的祖先**，解析祖先（链接在祖先上也一并解开）
+///   再把剩余层级拼回去 —— 数据目录 / 文件尚未创建时也正确；
+/// - 输入为相对路径：先按当前工作目录变绝对；
+/// - 全程失败（连根都打不开）：返回词法清理后的原路径，不 panic、不改变可达性。
+pub fn real_path(p: &std::path::Path) -> PathBuf {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    };
+    let abs = normalize_lexically(abs);
+    if let Ok(c) = std::fs::canonicalize(&abs) {
+        return strip_verbatim_prefix(c);
+    }
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = abs.clone();
+    loop {
+        let Some(name) = cur.file_name() else { break };
+        suffix.push(name.to_os_string());
+        let Some(parent) = cur.parent() else { break };
+        let parent = parent.to_path_buf();
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(c) = std::fs::canonicalize(&parent) {
+            let mut out = strip_verbatim_prefix(c);
+            for seg in suffix.iter().rev() {
+                out.push(seg);
+            }
+            return normalize_lexically(out);
+        }
+        cur = parent;
+    }
+    abs
+}
+
 /// 软件目录（等价于「本体目录」）：
 ///
 /// 1. **生产环境（安装后）**：exe 直接在子项目根目录下
@@ -579,10 +678,17 @@ const FALLBACK_APP_DIR_NAME: &str = "board.amengteachingservice.app";
 /// 3. 其它形态 ⇒ 退回 exe 所在目录，行为确定。
 ///
 /// 软件目录的上一级即 `{install_folder}`（开发期 = 工作空间根）。
+///
+/// 🔴 **这里刻意不做 `real_path`（不解引用 junction / symlink）**：
+///    安装器可能把稳定的本体目录名（如 `board.amengteachingservice.app`）做成
+///    指向版本目录的 junction/symlink。若先解引用，软件目录名会变成版本目录名，
+///    `app_dir_name()` 与 `{install_folder}` 都会跟着漂移，`configs.json` 也找不到。
+///    所以布局发现一律走**逻辑路径**（系统访问文件时会自动穿过链接）；
+///    真正要交给外部程序 / 落盘的物理路径由 `data_dir()` 用 `real_path` 给出。
 fn software_dir() -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .and_then(|p| p.parent().map(|d| strip_verbatim_prefix(d.to_path_buf())))
         .unwrap_or_else(|| PathBuf::from("."));
     let mut cur: &std::path::Path = &exe_dir;
     for _ in 0..8 {
@@ -693,8 +799,12 @@ fn atsdata_parent() -> PathBuf {
 }
 
 /// 所有软件数据的总目录：`<configs.json 记录的父目录>\atsdata`。
+///
+/// 返回的是**真实物理路径**：`atsdata` 本身或其祖先若是 junction / symlink，
+/// 在这里解开（`real_path`）。这样本程序交给其它进程、写进配置/日志的路径
+/// 都是 Node.js 等外部软件也认得的普通路径。
 pub fn atsdata_dir() -> PathBuf {
-    atsdata_parent().join(ATSDATA_DIR_NAME)
+    real_path(&atsdata_parent().join(ATSDATA_DIR_NAME))
 }
 
 /// 本软件的配置 / 日志 / 草稿 / 截图等全部数据根：
@@ -708,7 +818,18 @@ pub fn atsdata_dir() -> PathBuf {
 pub fn data_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = atsdata_dir().join(app_dir_name());
+        // 逻辑分目录名跟随本体实际名字（链接名也算，升级稳定），
+        // 随后整体 real_path：数据的任何一级是 junction / symlink 都在此解开，
+        // 返回真实物理路径（不带 `\\?\`），避免 Node.js 等外部程序不认链接路径。
+        let raw = atsdata_dir().join(app_dir_name());
+        let dir = real_path(&raw);
+        if dir != raw {
+            log::info!(
+                "[配置] 数据目录经过 junction/symlink，已解析为真实路径：{} → {}",
+                raw.display(),
+                dir.display()
+            );
+        }
         if let Err(e) = std::fs::create_dir_all(&dir) {
             log::warn!("[配置] 创建数据目录失败（{}）：{e}", dir.display());
         }
@@ -3722,17 +3843,20 @@ fn is_under_allowed(p: &std::path::Path) -> bool {
         let up = std::path::PathBuf::from(&up);
         bases.push(up.clone());
         // 同时收录各目录「规范化后的真实路径」：桌面/文档等可能被重定向到
-        // OneDrive 等位置，canonicalize 解析后路径与字面量不同，白名单须含真实路径，
-        // 否则在其他机器上会出现「写入被安全拦截」的误报。
-        if let Ok(c) = std::fs::canonicalize(&up) { bases.push(c); }
+        // OneDrive 等位置，或其路径本身经过 junction / symlink，比较前必须与
+        // 写入目标一样用 real_path 解开链接并去掉 `\\?\` 前缀，否则前缀匹配失败
+        //（Node.js 等其他软件不认链接/verbatim 路径，本程序内部必须统一成物理路径）。
+        bases.push(real_path(&up));
         for sub in ["Desktop", "Documents", "Downloads", "Pictures"] {
             let raw = up.join(sub);
             bases.push(raw.clone());
-            if let Ok(c) = std::fs::canonicalize(&raw) { bases.push(c); }
+            bases.push(real_path(&raw));
         }
     }
     bases.push(ai_dir());
-    bases.push(data_dir());
+    bases.push(real_path(&ai_dir()));
+    bases.push(data_dir()); // data_dir() 本身已 real_path
+    bases.push(real_path(&data_dir()));
 
     // 非系统盘（盘符与 USERPROFILE 不同）放行：用户明确要求「写到 D 盘」这类数据盘
     // 路径时不应被拦（实测用户就是这么要求的）。系统盘仍严格只放行上面那批白名单，
@@ -3756,45 +3880,16 @@ fn is_under_allowed(p: &std::path::Path) -> bool {
     bases.iter().any(|b| p_lc.starts_with(&b.to_string_lossy().to_lowercase()))
 }
 
-/// 把路径规范成绝对路径，**不要求目标、也不要求其父目录已存在**。
+/// 把路径规范成**真实物理绝对路径**，**不要求目标、也不要求其父目录已存在**。
 ///
 /// 🔴 旧实现要求「父目录必须已存在」，否则直接回「无法解析路径」——于是 AI 想写到
 /// `%Desktop%\新建文件夹\x.md`，或写到某台机器上还不存在的盘符/目录时，**100% 失败**
 /// （生产环境尤其明显：目录布局与开发机不同，而下面明明有 `create_dir_all` 会去建目录）。
-/// 新实现：能 canonicalize 就用；否则向上找**最近的存在祖先**做 canonicalize，
-/// 再把剩下的层级拼回去；连祖先都不存在时才退化为纯词法绝对路径，
-/// 交给后面的白名单 / 建目录逻辑给出更明确的错误，而不是含糊的「无法解析」。
+/// 现在统一委托 `real_path`：能 canonicalize 就用；否则向上找**最近的存在祖先**
+/// 解析，再把剩下的层级拼回去；同时解开 junction / symlink 并去掉 `\\?\` 前缀
+///（与白名单 bases 的物理路径对齐，Node.js 等外部程序也认这种路径）。
 fn absolutize(path: &str) -> Option<std::path::PathBuf> {
-    let p = std::path::PathBuf::from(path);
-    let abs = if p.is_absolute() {
-        p
-    } else {
-        std::env::current_dir().ok()?.join(p)
-    };
-    if let Ok(c) = std::fs::canonicalize(&abs) {
-        return Some(c);
-    }
-    // 逐级向上，找最近的存在祖先
-    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
-    let mut cur = abs.clone();
-    loop {
-        if let Some(name) = cur.file_name() {
-            suffix.push(name.to_os_string());
-        }
-        let parent = match cur.parent() {
-            Some(x) if !x.as_os_str().is_empty() => x.to_path_buf(),
-            _ => break,
-        };
-        if let Ok(c) = std::fs::canonicalize(&parent) {
-            let mut out = c;
-            for s in suffix.iter().rev() {
-                out.push(s);
-            }
-            return Some(out);
-        }
-        cur = parent;
-    }
-    Some(abs)
+    Some(real_path(&std::path::PathBuf::from(path)))
 }
 
 /// 解析并检查写入目标：展开变量 → 规范化 → 安全白名单 → 建父目录。
@@ -3942,6 +4037,9 @@ fn open_ai_window(_app: tauri::AppHandle) -> Result<(), String> {
             AI_EXE_CANDIDATES.join(" / ")
         )
     })?;
+    // 交给外部程序的路径必须是真实物理路径（解开 junction/symlink、去掉 `\\?\`）：
+    // Node.js 等外部程序不保证能处理目录链接。
+    let exe = real_path(&exe);
     log::info!("[AI] 唤起外部程序：{}", exe.display());
     // 🔴 **必须显式清掉 WebView2 的调试参数**（2026-10-25 实测踩坑）：
     //    `Command::spawn` 默认**继承父进程环境变量**。开发/探针启动 board 时常带

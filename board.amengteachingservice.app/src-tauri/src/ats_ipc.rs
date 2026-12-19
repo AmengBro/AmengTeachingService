@@ -74,16 +74,23 @@ static STACK_SENTINEL: u8 = 0;
 ///    现在：优先环境变量；未设则从 exe 路径**上溯到"工作空间根"**
 ///    （同级含 `board.amengteachingservice.app` 与 `ai.amengteachingservice.app`
 ///    的那一级）—— 开发期自动命中；上溯不到才退回 exe 同级（安装后两者相邻，也对）。
+///
+/// 🔴 返回值一律经 `crate::real_path`：解开 junction / symlink 并去掉 `\\?\`。
+///    端点文件 `runtime/board.json` 会被其他进程（含 Node.js 系）按这个路径读取，
+///    不能把链接路径或 verbatim 路径塞给它们。
 fn ats_home() -> std::path::PathBuf {
     if let Ok(v) = std::env::var("ATS_HOME") {
-        if !v.trim().is_empty() {
-            return std::path::PathBuf::from(v);
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            return crate::real_path(std::path::Path::new(trimmed));
         }
     }
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let exe_dir = crate::real_path(
+        &std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| std::path::PathBuf::from(".")),
+    );
 
     // 从 exe 目录逐级上溯，找到同时含两个子项目目录的那一级
     let mut cur = exe_dir.as_path();
