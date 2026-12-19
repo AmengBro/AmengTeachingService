@@ -28,6 +28,18 @@ import {
   nextButtonAction,
   nextPageTarget,
 } from "./page-nav.js";
+// 笔迹选区（全选 / 套索，12-19）：命中 / 包围盒 / 8 向缩放的纯函数，脱机可单测。
+import {
+  pointInPolygon,
+  lassoSelectStrokes,
+  selectionBounds,
+  resizeSelectionBox,
+  scaleAnchorOf,
+  pointAfterScale,
+  strokeScaleWidth,
+  hitSelectionBox,
+  selectionScreenRect,
+} from "./ink-select.js";
 // 主题 / 深浅色：与 dock / 设置窗口共用同一套令牌计算（12-18 截图浮条等要跟深浅走）
 import { applyTheme, DEFAULT_SETTINGS } from "./theme.js";
 
@@ -56,6 +68,8 @@ const strokesEl = document.getElementById("strokes");
 const undoNEl = document.getElementById("undoN");
 const redoNEl = document.getElementById("redoN");
 const touchNEl = document.getElementById("touchN");
+// 笔迹选区框（12-19 全选 / 套索）：纯视觉 DOM，命中走坐标数学，不接指针事件。
+const inkSelBoxEl = document.getElementById("inkSelBox");
 const touchDimsEl = document.getElementById("touchDims");
 const touchValidEl = document.getElementById("touchValid");
 
@@ -205,6 +219,19 @@ function effectiveTool() {
 let strokes = [];
 let redoStack = [];
 let active = null;
+
+// ── 笔迹选区（12-19 全选 / 套索）──────────────────────────────
+// 选中一批笔迹后整体移动 / 8 向缩放。只作用于笔迹，不碰贴图。
+//   - selectedStrokes：当前选中的 stroke 对象引用数组（不复制，就地改 points）；
+//   - inkSelBox：世界坐标包围盒（selectionBounds 口径），空选区为 null；
+//   - inkSelDrag：正在移动 / 缩放的会话（move | resize + 8 向 handle）；
+//   - lassoDrag：套索绘制中的会话，path 存世界坐标；
+//   - inkSelArmed：点了 dock「套索」后置位，下一次落笔画套索（一次性）。
+let selectedStrokes = [];
+let inkSelBox = null;
+let inkSelDrag = null;
+let lassoDrag = null;
+let inkSelArmed = false;
 /**
  * 被清掉的笔画快照栈。
  *
@@ -238,6 +265,7 @@ function setView(nx, ny, ns = viewScale) {
     if (it.ih > 0) it.el.style.height = Math.round(it.ih * viewScale) + "px";
   }
   renderBbHandles();
+  renderInkSelBox(); // 选区框是屏幕坐标，视口变了要跟着摆
   redraw();
 }
 /** 只改视口原点、保持缩放不变（旧调用点零改动）。 */
@@ -423,6 +451,7 @@ function redraw() {
   if (active) paintStroke(active);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalCompositeOperation = "source-over";
+  paintLassoPreview(); // 套索预览线叠在笔迹之上（屏幕坐标）
   syncHud();
 }
 
@@ -972,6 +1001,189 @@ function scheduleCaptionRefresh() {
   }, 0);
 }
 
+// ── 笔迹选区：全选 / 套索 → 整体移动 / 8 向缩放（12-19）────────────
+// 只作用于笔迹（strokes），不碰贴图。几何全走 ink-select.js 纯函数，这里只管会话与 DOM。
+// 所有坐标：笔迹 points / inkSelBox 用世界坐标；命中与 DOM 摆位用屏幕坐标。
+const INK_SEL_GRAB = 12; // 手柄命中外扩（CSS px），与图片 BB_GRAB 同口径
+
+/** 中断套索 / 选区拖动会话，摘掉挂在 window 上的 move/up 监听（手掌抢占、翻页都走它）。 */
+function abortInkSelSession() {
+  lassoDrag = null;
+  inkSelArmed = false;
+  if (inkSelDrag) {
+    window.removeEventListener("pointermove", onInkSelDragMove);
+    window.removeEventListener("pointerup", onInkSelDragEnd);
+    window.removeEventListener("pointercancel", onInkSelDragEnd);
+    inkSelDrag = null;
+  }
+}
+
+/** 清空笔迹选区并隐藏选框；redraw 由调用方按需再做（这里统一做一次，省得漏）。 */
+function clearInkSelection() {
+  const had = selectedStrokes.length || inkSelBox || lassoDrag || inkSelArmed || inkSelDrag;
+  abortInkSelSession();
+  selectedStrokes = [];
+  inkSelBox = null;
+  if (inkSelBoxEl) inkSelBoxEl.classList.remove("on");
+  if (had) redraw();
+}
+
+/** 选中一组笔迹 → 算世界包围盒 → 摆选框。空集合等同清空。 */
+function setInkSelection(list) {
+  const picked = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!picked.length) { clearInkSelection(); return; }
+  selectedStrokes = picked;
+  inkSelBox = selectionBounds(picked);
+  renderInkSelBox();
+  redraw();
+}
+
+/** 把世界包围盒换成屏幕框，摆到 #inkSelBox（纯视觉、不接事件）。 */
+function renderInkSelBox() {
+  if (!inkSelBoxEl) return;
+  if (!blackboard || !inkSelBox) { inkSelBoxEl.classList.remove("on"); return; }
+  const r = selectionScreenRect(inkSelBox, panX, panY, viewScale);
+  if (!r) { inkSelBoxEl.classList.remove("on"); return; }
+  inkSelBoxEl.style.left = Math.round(r.x) + "px";
+  inkSelBoxEl.style.top = Math.round(r.y) + "px";
+  inkSelBoxEl.style.width = Math.round(r.w) + "px";
+  inkSelBoxEl.style.height = Math.round(r.h) + "px";
+  inkSelBoxEl.classList.add("on");
+}
+
+/** 屏幕坐标命中选区：`""`=内部(移动)、手柄串=缩放、`null`=框外。 */
+function inkSelHandleHit(x, y) {
+  if (!inkSelBox || !selectedStrokes.length) return null;
+  const r = selectionScreenRect(inkSelBox, panX, panY, viewScale);
+  return hitSelectionBox(r, x, y, INK_SEL_GRAB);
+}
+
+/** 把变换后的包围盒写回，并让所有选中笔迹的 bbox 缓存失效。 */
+function commitInkSelBox(box) {
+  inkSelBox = box;
+  for (const s of selectedStrokes) strokeBoxes.delete(s);
+  renderInkSelBox();
+}
+
+/** 开始移动 / 8 向缩放选中的笔迹（move/up 挂 window：指针可滑出选框）。 */
+function beginInkSelDrag(handle, e) {
+  if (inkSelDrag) return;
+  const base = inkSelBox;
+  inkSelDrag = {
+    id: e.pointerId,
+    handle,
+    sx: e.clientX,
+    sy: e.clientY,
+    base: { ...base },
+    // 每笔的初始点快照：move/resize 都从它算，避免逐帧累积漂移。
+    points: selectedStrokes.map((s) => (s.points || []).map((p) => ({ x: p.x, y: p.y }))),
+    widths: selectedStrokes.map((s) => s.width),
+  };
+  window.addEventListener("pointermove", onInkSelDragMove);
+  window.addEventListener("pointerup", onInkSelDragEnd);
+  window.addEventListener("pointercancel", onInkSelDragEnd);
+  hideEraserCursor();
+}
+
+function onInkSelDragMove(e) {
+  const s = inkSelDrag;
+  if (!s || e.pointerId !== s.id) return;
+  e.preventDefault();
+  // 屏幕位移 → 世界位移（缩放视图下除回 viewScale）。
+  const dx = (e.clientX - s.sx) / viewScale;
+  const dy = (e.clientY - s.sy) / viewScale;
+  if (s.handle === "") {
+    // 移动：每点平移，世界框整体跟着走。
+    selectedStrokes.forEach((st, i) => {
+      const snap = s.points[i];
+      st.points.forEach((p, j) => { p.x = snap[j].x + dx; p.y = snap[j].y + dy; });
+    });
+    const b = s.base;
+    commitInkSelBox({ minX: b.minX + dx, minY: b.minY + dy, maxX: b.maxX + dx, maxY: b.maxY + dy, w: b.w, h: b.h });
+  } else {
+    // 缩放：resizeSelectionBox 出世界新框 → 对每点按锚点缩放、笔宽按比例。
+    // 角手柄保比例（与贴图缩放手感一致），边手柄自由拉伸；不翻面、守最小尺寸。
+    const nb = resizeSelectionBox(s.base, s.handle, dx, dy, {
+      minW: 12 / viewScale, minH: 12 / viewScale, keepAspect: s.handle.length === 2,
+    });
+    const sx = nb.w / (s.base.w || 1);
+    const sy = nb.h / (s.base.h || 1);
+    const anchor = scaleAnchorOf(s.base, s.handle);
+    selectedStrokes.forEach((st, i) => {
+      const snap = s.points[i];
+      st.points.forEach((p, j) => {
+        const np = pointAfterScale(snap[j], anchor, sx, sy);
+        p.x = np.x; p.y = np.y;
+      });
+      st.width = strokeScaleWidth(s.widths[i], sx, sy);
+    });
+    commitInkSelBox(nb);
+  }
+  redraw();
+}
+
+function onInkSelDragEnd(e) {
+  const s = inkSelDrag;
+  if (!s || e.pointerId !== s.id) return;
+  inkSelDrag = null;
+  window.removeEventListener("pointermove", onInkSelDragMove);
+  window.removeEventListener("pointerup", onInkSelDragEnd);
+  window.removeEventListener("pointercancel", onInkSelDragEnd);
+  redraw();
+}
+
+/** 开始套索：这一笔不当笔迹、不平移，只沿轨迹收集世界坐标点。 */
+function beginLasso(e) {
+  if (lassoDrag) return;
+  lassoDrag = { id: e.pointerId, path: [{ x: toWorldX(e.clientX), y: toWorldY(e.clientY) }] };
+  hideEraserCursor();
+  redraw();
+}
+
+function onLassoMove(e) {
+  const s = lassoDrag;
+  if (!s || e.pointerId !== s.id) return;
+  const samples = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+  const add = (ce) => s.path.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) });
+  if (samples && samples.length) samples.forEach(add); else add(e);
+  redraw(); // redraw 末尾会叠画套索预览线
+}
+
+/** 套索结束：圈选当前页笔迹 → 换成矩形选区；端点不要求闭合（纯函数自动连回）。 */
+function finishLasso(e) {
+  const s = lassoDrag;
+  if (!s || e.pointerId !== s.id) return;
+  lassoDrag = null;
+  const hit = lassoSelectStrokes(strokes, s.path);
+  if (hit.length) {
+    setInkSelection(hit);
+    invoke("js_log", { msg: `[ink] 套索圈选 ${hit.length} 条笔迹（路径 ${s.path.length} 点）` }).catch(() => {});
+  } else {
+    redraw();
+    showToast("套索没圈到笔迹");
+  }
+}
+
+/** 套索预览线：在 redraw 清屏并复位 transform 之后调用（屏幕坐标）。 */
+function paintLassoPreview() {
+  if (!lassoDrag || lassoDrag.path.length < 2) return;
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.save();
+  const accent = (getComputedStyle(document.documentElement).getPropertyValue("--accent") || "#0b7c6b").trim();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  lassoDrag.path.forEach((p, i) => {
+    const x = (p.x - panX) * viewScale;
+    const y = (p.y - panY) * viewScale;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.restore();
+}
+
 canvas.addEventListener("pointerdown", (e) => {
   markLive();
   downs += 1;
@@ -988,14 +1200,20 @@ canvas.addEventListener("pointerdown", (e) => {
   //    「更新后彻底无法触发大橡皮」。contacts 模式要 ≥5 指才判手掌，2/3 指平移不会
   //    误判；面积模式靠绝对面积区分手指/手掌。所以先判手掌、再分流手势，两者共存。
   //    只在「黑板 + 无边」生效；普通透明批注层完全走原链路。
+  // 🔴 12-19：手掌判定必须排在笔迹选区会话之前——选区拖动/套索中途若落满手掌，
+  //    要能抢占成大橡皮（先掐掉选区会话），否则大橡皮在选中笔迹后彻底失灵。
   if (panEnabled() && !eraserGesture) {
     const n = activePointers.size;
     if (n >= 2 && isPalm()) {
       if (panGesture) panGesture = null;   // 手势中途升级成手掌 ⇒ 收回会话
+      abortInkSelSession();               // 选区会话让位给大橡皮
       enterPalmEraser();
       return;
     }
     if (panGesture) return;                 // 手势中新增触点：只记账，不改基准
+    // 笔迹选区会话（移动/缩放/套索）进行中：其余手指只记账，不另起平移/缩放手势。
+    // 放在手掌判定之后 ⇒ 落满手掌仍能被上面抢成大橡皮，这里 return 不挡它。
+    if (lassoDrag || inkSelDrag) return;
 
     const pts = [...activePointers.values()];
 
@@ -1037,9 +1255,12 @@ canvas.addEventListener("pointerdown", (e) => {
     // 🆕 12-14「抓手并入选择」：选择工具单指点**空白** ⇒ 开单指平移会话
     //    （命中图片 / 手柄不在这里，落到下面的 select 分支做拖图 / resize）。
     //    抬手时按位移判：轻点 = 取消选中；拖过 = 平移画布（保留选中）。
+    // 🔴 12-19：选区命中（内部 / 手柄）不算「点空白平移」——否则选区移动/缩放
+    //    会被这一步抢进 panGesture，手感变成拖画布。
     const singleSelectBlank =
       n === 1 && tool === "select" &&
-      !bbHandleHit(pts[0].x, pts[0].y) && !bbHitTest(pts[0].x, pts[0].y);
+      !bbHandleHit(pts[0].x, pts[0].y) && !bbHitTest(pts[0].x, pts[0].y) &&
+      inkSelHandleHit(pts[0].x, pts[0].y) === null;
     if (singleSelectBlank || n >= 2) {
       abortBbSessions();
       // 多指落下 ⇒ 撤销正在写的这一笔（PLAN 待拍板 #2 已确认：希沃口径），不进 strokes
@@ -1057,6 +1278,30 @@ canvas.addEventListener("pointerdown", (e) => {
       console.log(`[手势] 开局 kind=${panGesture.kind ?? "观察中"} 触点=${pts.length} 间距=${dist.toFixed(1)}`);
       hideEraserCursor();
       return;
+    }
+  }
+
+  // ── 笔迹选区（12-19）：放在手掌 / 手势分流**之后**，不抢大橡皮 ──
+  // 选区会话进行中：别的手指落下只记账，不另起平移/手势，避免两套 move 抢同一批点。
+  // （手掌已在上面抢先处理，这里 return 不会挡住大橡皮。）
+  if (lassoDrag || inkSelDrag) return;
+  // 只在「黑板 + select + 非右键」生效：普通透明层 select 是穿透态，事件本不该到这。
+  if (blackboard && tool === "select" && !eraserGesture && e.button !== 2) {
+    // 套索待命（dock 点了「套索」）：这一笔画套索，不写墨、不平移。
+    if (inkSelArmed) {
+      inkSelArmed = false;
+      beginLasso(e);
+      return;
+    }
+    // 已有选区：命中手柄/内部 ⇒ 移动或缩放选中笔迹；点选框外 ⇒ 清选区再走原逻辑。
+    if (inkSelBox) {
+      const hit = inkSelHandleHit(e.clientX, e.clientY);
+      if (hit !== null) {
+        abortBbSessions();
+        beginInkSelDrag(hit, e);
+        return;
+      }
+      clearInkSelection();
     }
   }
 
@@ -1133,6 +1378,9 @@ canvas.addEventListener("pointermove", (e) => {
   // 正在拖 / 缩放黑板贴图：这一串 move 属于那个会话（由 window 上的监听处理），
   // 不能顺手把橡皮指示器也刷出来。
   if (bbDrag || bbResize) return;
+  // 笔迹选区会话：套索绘制 / 选区移动缩放各自接管 move（后者在 window 上监听）。
+  if (lassoDrag) { onLassoMove(e); return; }
+  if (inkSelDrag) return;
 
   // 高频采样：红外屏刷新率高，取合并事件里的每个点，连线更平滑也不容易「断」
   const samples = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
@@ -1256,6 +1504,10 @@ function endPointer(e) {
   activePointers.delete(e.pointerId);
   updateHudTouch();
 
+  // 笔迹选区会话：套索抬起即圈选；选区移动/缩放的收尾由 window 上的监听处理。
+  if (lassoDrag) { finishLasso(e); return; }
+  if (inkSelDrag) return;
+
   // 平移/缩放手势结束。image-zoom 与单指选择平移抬起即收；多指视图手势抬掉一根
   // 手指时**重设基准**，否则 3 指→2 指中点会跳，画面跟着抖一下。
   if (panGesture) {
@@ -1346,6 +1598,28 @@ listen("tool-change", (event) => {
   // 落一条日志。真机上「工具到底切没切过去」是高频问题：按钮高亮与实际生效不一致时，
   // 光看界面分不出来。控制台那行 console.log 打包后看不到，所以改走 js_log。
   invoke("js_log", { msg: `[ink] 工具 → ${tool}` }).catch(() => {});
+  // 离开「选择」：笔迹选区框不能留在笔/橡皮下方挡视线、误导命中。
+  if (tool !== "select") clearInkSelection();
+});
+
+/**
+ * dock「选择」二次点击卡的一次性动作（12-19）：全选当前页笔迹 / 待命套索。
+ * 两者都只在黑板 + 选择工具下有意义；卡片点完即收（dock 侧负责），工具不变。
+ */
+listen("ink-select-action", (event) => {
+  const action = event && event.payload;
+  if (action !== "all" && action !== "lasso") return;
+  if (!blackboard || tool !== "select") return;
+  if (action === "all") {
+    if (!strokes.length) { showToast("本页还没有笔迹"); return; }
+    setInkSelection(strokes.slice());
+    invoke("js_log", { msg: `[ink] 全选笔迹 ${strokes.length} 条` }).catch(() => {});
+  } else {
+    // 套索待命：清掉旧选区，下一次落笔即开始画套索。
+    clearInkSelection();
+    inkSelArmed = true;
+    showToast("拖动画出套索，圈选笔迹（不必闭合）");
+  }
 });
 
 listen("pen-color", (event) => {
@@ -1357,6 +1631,7 @@ listen("pen-width", (event) => {
 });
 
 listen("undo", () => {
+  clearInkSelection(); // 选中笔迹可能被撤掉，引用会失效 ⇒ 先清选区
   if (active) {
     active = null;
   } else if (strokes.length) {
@@ -1370,6 +1645,7 @@ listen("undo", () => {
 });
 
 listen("redo", () => {
+  clearInkSelection();
   if (redoStack.length) {
     strokes.push(redoStack.pop());
     redraw();
@@ -1377,6 +1653,7 @@ listen("redo", () => {
 });
 
 listen("clear-ink", () => {
+  clearInkSelection();
   if (!strokes.length) return; // 本来就是空的，别记一次毫无意义的撤销
   clearStack.push(strokes.slice()); // 快照留底，清屏才可逆
   strokes = [];
@@ -1713,6 +1990,7 @@ listen("request-load", async (event) => {
       view && typeof view.panY === "number" ? view.panY : 0,
       view && typeof view.scale === "number" ? view.scale : 1
     );
+    clearInkSelection(); // 整批替换 strokes，旧选区引用全部作废
     strokes = parsed;
     redoStack = [];
     active = null;
@@ -2439,6 +2717,7 @@ function cancelBbPageInteractions() {
   hideEraserCursor();
   abortBbSessions();
   selectBbImage(null);
+  clearInkSelection(); // 笔迹选区属于旧页，翻页/退出时作废
   resetBbConfirm();
 }
 
@@ -3017,6 +3296,7 @@ async function enterBlackboard() {
 async function exitBlackboard() {
   if (!blackboard) return;
   blackboard = false;
+  clearInkSelection(); // 退出黑板：选区框与选中笔迹一并作废（box 隐藏）
   // 多页（12-18）：所有页的贴图 DOM 全部摘掉（未激活页的图本来就不在 DOM 里）
   for (const page of bbPages) {
     for (const it of page.bbImages) {

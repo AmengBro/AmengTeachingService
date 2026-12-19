@@ -31,6 +31,7 @@ const dockEl = document.getElementById("dock");
 const orb = document.getElementById("orb");
 const popColor = document.getElementById("popColor");
 const popClear = document.getElementById("popClear");
+const popInkSelect = document.getElementById("popInkSelect");
 const more = document.getElementById("more");
 const draftList = document.getElementById("draftList");
 const draftItems = document.getElementById("draftItems");
@@ -298,7 +299,7 @@ let clickThrough = false;
  * 收敛成单一枚举后，互斥是这个类型本身保证的，
  * 不需要在每个按钮的点击处理里逐个写 `xxxOpen = false`。
  *
- * 取值：null | "pen"（色板）| "eraser"（滑动清除）| "more" | "drafts"
+ * 取值：null | "pen"（色板）| "eraser"（滑动清除）| "more" | "drafts" | "inkselect"（选择笔迹卡）
  */
 let panel = null;
 /** 当前是否处于冻结态（由批注层回传，仅用于按钮文案） */
@@ -634,6 +635,7 @@ function render() {
   // 不需要在这里判断"别的面板是不是还开着"
   popColor.classList.toggle("show", panel === "pen");
   popClear.classList.toggle("show", panel === "eraser");
+  popInkSelect.classList.toggle("show", panel === "inkselect");
   more.classList.toggle("show", panel === "more");
   draftList.classList.toggle("show", panel === "drafts");
   orb.classList.toggle("through", clickThrough);
@@ -743,6 +745,22 @@ document.querySelectorAll("[data-tool]").forEach((el) => {
       return;
     }
 
+    // 「选择」：首次点选 = 切到选择（穿透 / 操作贴图）；已选中时再次点击
+    // 不换工具，只开关「全选 / 套索」小卡片（12-19）。
+    if (name === "select") {
+      if (current === name) {
+        panel = panel === "inkselect" ? null : "inkselect";
+        render();
+        return;
+      }
+      current = name;
+      panel = null;
+      render();
+      emit("tool-change", current).catch(() => {});
+      applyToolPenetration(current);
+      return;
+    }
+
     // 只有笔和橡皮带自己的弹窗。选到别的工具、或换工具时，
     // 上方面板一律收干净——这是「不叠叠乐」的关键一步。
     const hasPopover = name === "pen" || name === "eraser";
@@ -758,6 +776,18 @@ document.querySelectorAll("[data-tool]").forEach((el) => {
     applyToolPenetration(current);
   });
 });
+
+// ── 选择笔迹卡：「全选 / 套索」是一次性动作 ──────────────────────
+// 点按钮 → 收卡片 → 通知 ink 执行；工具仍停在「选择」，不是常驻子工具。
+function fireInkSelectAction(action) {
+  panel = null;
+  render();
+  emit("ink-select-action", action).catch((err) => jsError(`笔迹选择操作发送失败：${err}`));
+}
+const inkSelAllBtn = document.getElementById("inkSelAll");
+const inkSelLassoBtn = document.getElementById("inkSelLasso");
+if (inkSelAllBtn) inkSelAllBtn.addEventListener("click", () => fireInkSelectAction("all"));
+if (inkSelLassoBtn) inkSelLassoBtn.addEventListener("click", () => fireInkSelectAction("lasso"));
 
 // ── 长按「撤销」= 清屏（松开才触发，而非按住期间）──
 // 按住 ≥ 450ms 进入「松手即清屏」态（按钮变红提示），松开 → emit clear-ink；

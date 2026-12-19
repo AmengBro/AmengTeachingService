@@ -104,6 +104,38 @@
     #bbHandles i[data-h="s"]  { left: 50%; bottom: -6px; margin-left: -5.5px; }
     #bbHandles i[data-h="se"] { right: -6px; bottom: -6px; }
 
+    /* 笔迹选区（12-19 全选 / 套索）：矩形虚线选框 + 8 向缩放手柄。
+       纯视觉、pointer-events:none；命中判定走 ink.js 的 hitSelectionBox 坐标数学。
+       层级 z=6：在画布(1)/贴图手柄(1)/冻结提示(5)之上，工具栏/浮条(8)/遮挡层(9)之下。 */
+    #inkSelBox {
+      position: absolute;
+      display: none;
+      box-sizing: border-box;
+      z-index: 6;
+      border: 1.5px dashed var(--accent);
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--accent) 8%, transparent);
+      pointer-events: none;
+    }
+    #inkSelBox.on { display: block; }
+    #inkSelBox i {
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      box-sizing: border-box;
+      background: var(--accent);
+      border: 1.5px solid var(--surface-strong);
+      border-radius: 2px;
+    }
+    #inkSelBox i[data-h="nw"] { left: -6px; top: -6px; }
+    #inkSelBox i[data-h="n"]  { left: 50%; top: -6px; margin-left: -5.5px; }
+    #inkSelBox i[data-h="ne"] { right: -6px; top: -6px; }
+    #inkSelBox i[data-h="w"]  { left: -6px; top: 50%; margin-top: -5.5px; }
+    #inkSelBox i[data-h="e"]  { right: -6px; top: 50%; margin-top: -5.5px; }
+    #inkSelBox i[data-h="sw"] { left: -6px; bottom: -6px; }
+    #inkSelBox i[data-h="s"]  { left: 50%; bottom: -6px; margin-left: -5.5px; }
+    #inkSelBox i[data-h="se"] { right: -6px; bottom: -6px; }
+
     /* 「透视」：黑板态点【添加新截图】进框选时，黑板视觉层临时让位，
        露出底下的电脑屏幕 —— 所见即所得，抓帧也是同一画面（issue #3）。
        ink 窗口本身不隐藏（框选覆盖层还要收指针事件），所以只藏 DOM。
@@ -114,6 +146,7 @@
     body.bbPeek #ink,
     body.bbPeek #bbToolbar,
     body.bbPeek #bbHandles,
+    body.bbPeek #inkSelBox,
     body.bbPeek #eraserCursor,
     body.bbPeek #bbMoreWrap,
     body.bbPeek #bbPagerWrap,
@@ -846,6 +879,13 @@
   <div id="bbLayer"></div>
   <!-- 选中贴图的缩放手柄（跟在被选中的那张图后面，纯视觉、不接事件） -->
   <div id="bbHandles">
+    <i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i>
+    <i data-h="w"></i><i data-h="e"></i>
+    <i data-h="sw"></i><i data-h="s"></i><i data-h="se"></i>
+  </div>
+  <!-- 笔迹选区（12-19 全选 / 套索）：矩形选框 + 8 向缩放手柄（纯视觉、不接事件）。
+       套索松手后消失并换成这个矩形选区；只框选笔迹，不涉及图片。 -->
+  <div id="inkSelBox" aria-hidden="true">
     <i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i>
     <i data-h="w"></i><i data-h="e"></i>
     <i data-h="sw"></i><i data-h="s"></i><i data-h="se"></i>
