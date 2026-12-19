@@ -4644,6 +4644,78 @@ fn webview2_installed() -> bool {
     false
 }
 
+/// 单实例互斥体名（Local\ 命名空间：当前登录会话内唯一，不跨用户会话冲突）。
+/// 句柄由首个成功创建互斥体的进程持有到退出，系统自动回收。
+#[cfg(windows)]
+const SINGLE_INSTANCE_MUTEX: &str = "Local\\AmengBoard.SingleInstance";
+
+/// 单实例闸门：返回 true 表示当前进程是唯一实例；false 表示已有实例在运行。
+///
+/// 用命名互斥体 CreateMutexW 实现：第二个进程创建同名互斥体会拿到
+/// ERROR_ALREADY_EXISTS。若已有实例以管理员身份运行，非管理员进程创建会得到
+/// ERROR_ACCESS_DENIED（无法打开该互斥体），同样视为「已在运行」。
+/// 成功路径故意不 CloseHandle —— 保持互斥体存活直到进程退出。
+#[cfg(windows)]
+fn acquire_single_instance() -> bool {
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS,
+    };
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::core::PCWSTR;
+
+    let name_w: Vec<u16> = SINGLE_INSTANCE_MUTEX
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        match CreateMutexW(None, false, PCWSTR(name_w.as_ptr())) {
+            Ok(handle) => {
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    // 已存在：关掉刚拿到的重复句柄，让调用方提示并退出。
+                    let _ = CloseHandle(handle);
+                    false
+                } else {
+                    // 首个实例：不关闭句柄，保持互斥体直到本进程退出。
+                    std::mem::forget(handle);
+                    true
+                }
+            }
+            Err(e) => {
+                // windows-rs 把 Win32 错误包进 HRESULT（0x8007xxxx），低 16 位即错误码。
+                let win32_code = (e.code().0 as u32) & 0xFFFF;
+                if win32_code == ERROR_ACCESS_DENIED.0 {
+                    false
+                } else {
+                    // 其他异常不拦启动，避免因创建互斥体失败导致程序完全打不开。
+                    true
+                }
+            }
+        }
+    }
+}
+
+/// 已有实例运行时的系统提示框（纯 Win32 MessageBox，不依赖 WebView）。
+#[cfg(windows)]
+fn prompt_already_running() {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::PCWSTR;
+    let text = "AmengBoard 已在运行，无需重复启动。";
+    let caption = "AmengBoard";
+    let text_w: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let caption_w: Vec<u16> = caption
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let _ = MessageBoxW(
+            None,
+            PCWSTR(text_w.as_ptr()),
+            PCWSTR(caption_w.as_ptr()),
+            MB_ICONINFORMATION | MB_OK | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST,
+        );
+    }
+}
+
 /// WebView2 缺失时弹出的引导框（纯 Win32 MessageBox，不依赖任何 WebView 窗口）。
 #[cfg(windows)]
 fn prompt_webview2_missing() {
@@ -4664,6 +4736,15 @@ fn prompt_webview2_missing() {
 }
 
 pub fn run() {
+    // 单实例闸门：必须在任何窗口 / WebView / 后台线程创建之前拦截。
+    // 已有实例运行时弹出「AmengBoard 已在运行」并直接退出，不创建第二批窗口。
+    #[cfg(windows)]
+    {
+        if !acquire_single_instance() {
+            prompt_already_running();
+            return;
+        }
+    }
     // 启动入口的第一道闸门：确保 WebView2 运行时存在。
     // 用 Advanced Installer / 手动解压打包时，Tauri 的自动引导不生效，
     // 这里在创建任何窗口之前拦截，缺失则友好提示而非静默崩溃。
