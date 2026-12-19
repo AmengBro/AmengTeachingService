@@ -560,26 +560,35 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 本软件的目录名：数据在 atsdata 里也按这个「像本体一样」分门别类。
-const BOARD_APP_DIR_NAME: &str = "board.ats.app";
-/// 共享路径配置：位于软件目录（board.ats.app）的上一级（安装根目录）。
+/// 共享路径配置：位于软件目录的上一级（安装根目录）。
 const CONFIGS_FILE_NAME: &str = "configs.json";
 /// 所有软件数据的集装箱目录名（位于 configs.json 记录的父目录下）。
 const ATSDATA_DIR_NAME: &str = "atsdata";
+/// 极端兜底用的正式长名（正常情况下软件目录名一定取得到）。
+const FALLBACK_APP_DIR_NAME: &str = "board.amengteachingservice.app";
 
-/// 软件目录（安装形态为 `{install_folder}\board.ats.app`）。
+/// 软件目录（等价于「本体目录」）：
 ///
-/// 从 exe 所在目录向上找名为 `board.ats.app` 的祖先（支持 exe 在子目录里）；
-/// 开发期（`...\src-tauri\target\release\amengboard.exe`）找不到同名祖先时
-/// 直接以 exe 所在目录作为软件目录，保证行为确定、不四处乱猜。
+/// 1. **生产环境（安装后）**：exe 直接在子项目根目录下
+///    （`{install_folder}\<软件目录名>\amengboard.exe`，目录名以安装器实际为准，
+///    可能是正式长名 `board.amengteachingservice.app`，也可能是简称目录）
+///    ⇒ exe 所在目录本身就是软件目录，**不硬编码任何短名称**；
+/// 2. **开发环境**：exe 在 `<工程根>\src-tauri\target\release\amengboard.exe`
+///    ⇒ 从 exe 目录上溯，遇到含 `src-tauri` 子目录的工程根（如
+///    `board.amengteachingservice.app`）就把它当作软件目录（与生产形态等价）；
+/// 3. 其它形态 ⇒ 退回 exe 所在目录，行为确定。
+///
+/// 软件目录的上一级即 `{install_folder}`（开发期 = 工作空间根）。
 fn software_dir() -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
     let mut cur: &std::path::Path = &exe_dir;
-    for _ in 0..4 {
-        if cur.file_name().and_then(|n| n.to_str()) == Some(BOARD_APP_DIR_NAME) {
+    for _ in 0..8 {
+        // 开发环境特征：exe 在 src-tauri/target/{release,debug} 下，
+        // 向上遇到工程根（其下有 src-tauri 目录）即视作软件目录。
+        if cur.join("src-tauri").is_dir() {
             return cur.to_path_buf();
         }
         match cur.parent() {
@@ -590,9 +599,24 @@ fn software_dir() -> PathBuf {
     exe_dir
 }
 
+/// 本软件的数据分目录名：**严格跟随软件目录的实际名字**（不硬编码短名称）。
+///
+/// 这样安装器把本体装成 `board.amengteachingservice.app` 时，数据就在
+/// `atsdata\board.amengteachingservice.app`；若装成别的目录名，
+/// 数据目录也同名镜像，天然满足「数据像本体一样分门别类」。
+fn app_dir_name() -> String {
+    software_dir()
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| FALLBACK_APP_DIR_NAME.to_string())
+}
+
 /// 安装根目录：软件目录的上一级（`{install_folder}`）。
 ///
-/// 该目录下应同时存在各软件本体（`board.ats.app`、`com.ats.app` 等）、
+/// 该目录下应同时存在各软件本体目录（正式长名如 `board.amengteachingservice.app`、
+/// `com.amengteachingservice.app`，或安装器约定的实际目录名）、
 /// 共享路径配置 `configs.json` 与数据总目录 `atsdata`（默认）。
 pub fn install_folder() -> PathBuf {
     software_dir()
@@ -674,16 +698,17 @@ pub fn atsdata_dir() -> PathBuf {
 }
 
 /// 本软件的配置 / 日志 / 草稿 / 截图等全部数据根：
-/// `<configs.json 记录的父目录>\atsdata\board.ats.app`。
+/// `<configs.json 记录的父目录>\atsdata\<本软件目录名>`。
 ///
-/// 默认 configs.json 缺省 ⇒ `{install_folder}\atsdata\board.ats.app`，
-/// 与 `{install_folder}\com.ats.app` 同级布局（数据按软件目录名分门别类）。
+/// 默认 configs.json 缺省 ⇒ `{install_folder}\atsdata\<本软件目录名>`，
+/// 与 `{install_folder}\com...app` 同级布局（数据按软件目录名分门别类，
+/// 目录名取本体实际名字，不硬编码短名）。
 /// 目录由安装器提前创建并保证可写；这里仅尽力 `create_dir_all`，失败也不回退，
 /// 后续读写会如实报错（不再使用 `.amengboard` / `%USERPROFILE%` / AppData）。
 pub fn data_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = atsdata_dir().join(BOARD_APP_DIR_NAME);
+        let dir = atsdata_dir().join(app_dir_name());
         if let Err(e) = std::fs::create_dir_all(&dir) {
             log::warn!("[配置] 创建数据目录失败（{}）：{e}", dir.display());
         }
