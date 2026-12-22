@@ -60,6 +60,11 @@ console.log("== B. 跳变判定 ==");
     const j = isPointerJump(p(1, 100, 100, 1000), p(1, 100, 400, 1020));
     return j && j.dx === 0 && j.dy === 300 && j.dt === 20;
   })());
+  t("B7 阈值收紧：正常快划（200px/30ms ≈ 6.7k px/s）不再误报",
+    JUMP_MIN_DIST_PX >= 300 && JUMP_MAX_DT_MS <= 40
+    && isPointerJump(p(1, 100, 100, 1000), p(1, 300, 100, 1030)) === null);
+  t("B8 旧阈值会误报的 80px/200ms 快划（400px/s）现在不报",
+    isPointerJump(p(1, 100, 100, 1000), p(1, 180, 100, 1200)) === null);
 }
 
 console.log("== C. 记录器：未开调试窗时只吐异常环 ==");

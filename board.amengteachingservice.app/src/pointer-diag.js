@@ -17,10 +17,17 @@
  * 纯逻辑函数可 Node 单测；record 用的 e 只需 pointerId/pointerType/clientX/clientY。
  */
 
-/** 同 ID 两次事件间隔 ≤ 该值才算「短时间」（ms）。 */
-export const JUMP_MAX_DT_MS = 200;
-/** 同 ID 位移 ≥ 该值判为可疑跳变（CSS px）。 */
-export const JUMP_MIN_DIST_PX = 80;
+/**
+ * 同 ID 两次事件间隔 ≤ 该值才算「短时间」（ms）。
+ * 12-22 收紧：旧值 200ms 太松，正常快划（400px/s）就能超过 80px 误报跳变。
+ * 40ms 约 2~5 帧，只有真正的丢帧/异常跳点才会落进来。
+ */
+export const JUMP_MAX_DT_MS = 40;
+/**
+ * 同 ID 位移 ≥ 该值判为可疑跳变（CSS px）。
+ * 300px / 40ms = 7500px/s，正常书写与快划（约 1000~3000px/s）到不了。
+ */
+export const JUMP_MIN_DIST_PX = 300;
 /** 默认 move 节流（ms/指）。 */
 export const MOVE_MIN_MS = 120;
 

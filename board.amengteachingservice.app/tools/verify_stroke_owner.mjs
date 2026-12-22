@@ -94,6 +94,12 @@ t("E10 手掌抢占回滚全部 pending 笔画；切页/退出/加载清空并�
   && /activeStrokes\.clear\(\);\s*\n\s*palmEraserWidth = 0;/.test(ink)
   && /activeStrokes\.clear\(\);[\s\S]{0,80}?resetBlackboardPages\(\);/.test(ink));
 
+t("E11 橡皮/手掌/平移统一空合并事件回退：liveSamples 非空才用 samples，不再 if (samples) 当 [] 真值",
+  /const liveSamples = samples && samples\.length \? samples : \[e\];/.test(ink)
+  && /if \(eraserGesture === "right"\) \{\s*\n\s*liveSamples\.forEach\(applyMove\);/.test(ink)
+  && /if \(eraserGesture === "palm"\) \{\s*\n\s*liveSamples\.forEach\(applyMove\);/.test(ink)
+  && !/if \(samples\) samples\.forEach/.test(ink));
+
 console.log("== F. 语法 ==");
 for (const f of ["src/stroke-owner.js", "src/ink.js"]) {
   const r = spawnSync(process.execPath, ["--check", path.join(APP, f)], { encoding: "utf8" });

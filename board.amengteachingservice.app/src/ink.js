@@ -1513,13 +1513,18 @@ canvas.addEventListener("pointermove", (e) => {
       activePointers.set(ce.pointerId, pointerInfoOf(ce));
     }
   };
+  // 🔴 空合并事件回退（12-22）：有些环境 pointermove 的 getCoalescedEvents() 返回 []，
+  //    而 [] 在 JS 里是**真值** —— `if (samples)` 会当它存在、forEach 一个不跑，
+  //    结果外层事件被吞：手掌拟合读到旧触点原地停帧、右键橡皮漏掉路径点。
+  //    这里统一成「非空合并样本才用 samples，否则回退外层 e」（与 strokeSamplesFor 同口径）。
+  const liveSamples = samples && samples.length ? samples : [e];
 
   // 平移 / 缩放会话（12-11 互斥）：开局动作幅度锁定哪一种，本次手势另一种永久失效。
   // 手指向右 ⇒ 内容跟着向右 ⇒ 视口原点左移。世界没有边界，pan 不夹范围。
   if (panGesture) {
     // 🔴 空合并事件回退：samples 为 [] 时也要把外层 e 记进触点表，否则掌擦/手势
     //    读到的触点位置滞后一帧（codex 12-14 指出的遗漏）。
-    if (samples && samples.length) samples.forEach(applyMove); else applyMove(e);
+    liveSamples.forEach(applyMove);
     updateHudTouch();
     const pts = [...activePointers.values()];
     if (pts.length) {
@@ -1585,19 +1590,18 @@ canvas.addEventListener("pointermove", (e) => {
   }
 
   if (eraserGesture === "right") {
-    if (samples) samples.forEach(applyMove); else applyMove(e);
+    liveSamples.forEach(applyMove);
     syncEraserCursor(e.clientX, e.clientY);
     const g = gestureStroke();
     if (g) {
-      if (samples) samples.forEach((ce) => g.points.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) }));
-      else g.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
+      liveSamples.forEach((ce) => g.points.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) }));
       redraw();
     }
     return;
   }
 
   if (eraserGesture === "palm") {
-    if (samples) samples.forEach(applyMove); else applyMove(e);
+    liveSamples.forEach(applyMove);
     updateHudTouch();
     // 用最新触点更新质心与尺寸（内部会把新宽度同步进 gestureStroke().width）
     enterPalmEraser();
@@ -1613,7 +1617,7 @@ canvas.addEventListener("pointermove", (e) => {
     return;
   }
 
-  if (samples) samples.forEach(applyMove); else applyMove(e);
+  liveSamples.forEach(applyMove);
   updateHudTouch();
   if (effectiveTool() === "eraser") syncEraserCursor(e.clientX, e.clientY);
   // 12-22 多指同时书写：按**本事件的 pointerId** 找自己的那一笔（旧版只有一个 active）。

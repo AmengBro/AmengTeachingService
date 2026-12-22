@@ -133,8 +133,9 @@ t("E8 reset 点不再复位抓手",
   !/panToolOn = false/.test(ink));
 
 console.log("== F. 空合并事件回退（codex 12-14 遗漏③）==");
-t("F1 pan 会话空数组也回退外层事件更新触点表",
-  /if \(panGesture\) \{[\s\S]{0,200}?if \(samples && samples\.length\) samples\.forEach\(applyMove\); else applyMove\(e\);/.test(ink));
+t("F1 pan 会话空数组也回退外层事件更新触点表（12-22 统一成 liveSamples）",
+  /const liveSamples = samples && samples\.length \? samples : \[e\];/.test(ink)
+  && /if \(panGesture\) \{[\s\S]{0,200}?liveSamples\.forEach\(applyMove\);/.test(ink));
 
 console.log("== G. 语法 ==");
 for (const f of ["src/gesture-lock.js", "src/ink.js"]) {

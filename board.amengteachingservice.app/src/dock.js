@@ -1335,6 +1335,16 @@ function setOrbTrash(show) {
 
 /** 手动拖动的基准（触屏专用）：窗口物理坐标 + 起点屏幕坐标。 */
 let dragBase = null;
+/** 触屏拖动中最近一次 pointermove 的屏幕坐标（dragBase 未就绪 / 抬起冲尾用）。 */
+let dragLatest = null;
+/** 本次触屏拖动的统计（一次手势一行 [dock-drag]，用来判断 IPC 往返是否拖后腿）。 */
+let dragStats = null;
+/** 每次按下自增：异步拿 outerPosition 的回调只在仍是同一次按下时生效。 */
+let orbPressSeq = 0;
+
+function newDragStats() {
+  return { t0: performance.now(), moves: 0, frames: 0, sends: 0, baseLate: 0, rttN: 0, rttSum: 0, rttMax: 0 };
+}
 
 /**
  * 把窗口位置推给后端的**串行化**发送器。
@@ -1345,6 +1355,7 @@ let dragBase = null;
  * 来回跳，看起来正是抖动 / 抽搐。
  * 这里保证同一时刻只有一条在途；途中来的新值只留最后一个（丢掉中间值无妨，
  * 手指停下时那一下才是最终位置）。
+ * 12-22：调用方改为 rAF 合帧（见 requestDockPos），这里继续负责背压与统计。
  */
 let dockPosBusy = false;
 let dockPosNext = null;
@@ -1355,9 +1366,18 @@ async function pushDockPos(phys) {
     return;
   }
   dockPosBusy = true;
+  const stat = dragStats; // 这次在途归属发起时的统计（拖动结束后仍能把末次 RTT 记全）
+  if (stat) stat.sends += 1;
+  const t0 = performance.now();
   try {
     await invoke("set_dock_position", phys);
   } catch (_) { /* 窗口正在销毁之类，忽略 */ }
+  const rtt = performance.now() - t0;
+  if (stat) {
+    stat.rttN += 1;
+    stat.rttSum += rtt;
+    if (rtt > stat.rttMax) stat.rttMax = rtt;
+  }
   dockPosBusy = false;
   if (dockPosNext) {
     const n = dockPosNext;
@@ -1366,20 +1386,82 @@ async function pushDockPos(phys) {
   }
 }
 
+/**
+ * 触屏拖动：pointermove 只记最新目标，用 rAF 合帧成「每帧最多发一次」。
+ * 12-22 改：旧版每个 pointermove 都直接调 pushDockPos，高刷屏 / 合并事件下
+ * 一帧能发 3~5 次 IPC，再被背压串行化，观感就是「旧位置 → 跳一下」。
+ */
+let dockPosRaf = 0;
+let dockPosLatest = null;
+
+function requestDockPos(phys) {
+  dockPosLatest = phys;
+  if (dockPosRaf) return;
+  dockPosRaf = requestAnimationFrame(() => {
+    dockPosRaf = 0;
+    const p = dockPosLatest;
+    dockPosLatest = null;
+    if (!p) return;
+    if (dragStats) dragStats.frames += 1;
+    pushDockPos(p);
+  });
+}
+
+/** 按当前基准把屏幕坐标换算成物理窗口位置（屏幕 CSS px × DPR = 物理 px）。 */
+function dragPosOf(latest) {
+  const sc = window.devicePixelRatio || 1;
+  return {
+    x: Math.round(dragBase.wx + (latest.screenX - dragBase.px) * sc),
+    y: Math.round(dragBase.wy + (latest.screenY - dragBase.py) * sc),
+  };
+}
+
+/** 抬起时把还没落到 rAF 的最后一帧位置立刻补发，避免窗口停在上一帧。 */
+function flushDockPos() {
+  if (dockPosRaf) {
+    cancelAnimationFrame(dockPosRaf);
+    dockPosRaf = 0;
+  }
+  if (!dragLatest || !dragBase) return;
+  dockPosLatest = null;
+  pushDockPos(dragPosOf(dragLatest));
+}
+
+/** 一次触屏拖动结束：120ms 后打一行统计（等最后在途的 RTT 也回来）。 */
+function finishDragStats() {
+  const s = dragStats;
+  dragStats = null;
+  if (!s) return;
+  setTimeout(() => {
+    const ms = Math.round(performance.now() - s.t0);
+    const avg = s.rttN ? (s.rttSum / s.rttN).toFixed(1) : "-";
+    invoke("js_log", {
+      msg:
+        `[dock-drag] 时长=${ms}ms moves=${s.moves} frames=${s.frames} sends=${s.sends} ` +
+        `baseLate=${s.baseLate} rtt_avg=${avg}ms n=${s.rttN} rtt_max=${s.rttMax.toFixed(1)}ms`,
+    }).catch(() => {});
+  }, 120);
+}
+
 orb.addEventListener("pointerdown", (event) => {
   pointerDownAt = { x: event.screenX, y: event.screenY };
   isDragging = false;
   dragBase = null;
+  dragLatest = null;
+  dragStats = null;
+  const seq = ++orbPressSeq;
   try { orb.setPointerCapture(event.pointerId); } catch (_) {}
   // 触屏走不了 startDragging（它依赖鼠标捕获，对触控指针无效），
   // 所以先备好窗口当前物理位置，作为「按指针增量手动定位窗口」的基准。
+  // 12-22：outerPosition 是异步的 —— 若它还没回来手指就已经在拖，先记住最新
+  // 指针位置（dragLatest），回来那一刻立刻补发，不再吞掉开头一段。
   if (event.pointerType === "touch") {
     getCurrentWindow()
       .outerPosition()
       .then((p) => {
-        if (pointerDownAt) {
-          dragBase = { wx: p.x, wy: p.y, px: pointerDownAt.x, py: pointerDownAt.y };
-        }
+        if (seq !== orbPressSeq || !pointerDownAt) return;
+        dragBase = { wx: p.x, wy: p.y, px: pointerDownAt.x, py: pointerDownAt.y };
+        if (isDragging && dragLatest) requestDockPos(dragPosOf(dragLatest));
       })
       .catch(() => {});
   }
@@ -1391,32 +1473,36 @@ orb.addEventListener("pointermove", async (event) => {
   if (bottomMode) return;
   const dx = event.screenX - pointerDownAt.x;
   const dy = event.screenY - pointerDownAt.y;
-  if (!isDragging && Math.hypot(dx, dy) > 5) {
+  if (!isDragging) {
+    if (Math.hypot(dx, dy) <= 5) return;
     isDragging = true;
-    // 触屏改走下面的手动定位；鼠标沿用系统拖动（手感与窗口管理器一致）
-    if (event.pointerType === "touch") return;
-    try {
-      await getCurrentWindow().startDragging();
-    } catch (err) {
-      console.error("startDragging failed", err);
+    // 鼠标沿用系统拖动（手感与窗口管理器一致）；触屏继续走下面的手动定位。
+    if (event.pointerType !== "touch") {
+      try {
+        await getCurrentWindow().startDragging();
+      } catch (err) {
+        console.error("startDragging failed", err);
+      }
+      return;
     }
-    return;
+    dragStats = newDragStats();
+    // 🔴 不再 return：触屏「首个超过阈值的 move」也要应用（旧版吞掉这一帧）。
   }
   // 触屏：按指针增量手动移动窗口。
   // 🔴 screenX/Y 是 CSS 像素，而 set_dock_position 要**物理像素**——
   // 教室机 300% 缩放下必须乘 devicePixelRatio，否则球会以 1/3 速度爬行。
-  if (isDragging && event.pointerType === "touch" && dragBase) {
-    const sc = window.devicePixelRatio || 1;
-    // 走串行发送器（见 pushDockPos）：一帧里多条 move 直接并发 invoke 会让窗口
-    // 在旧/新位置之间反复横跳 —— 那就是"拖动时抖动"的成因。
-    pushDockPos({
-      x: Math.round(dragBase.wx + (event.screenX - dragBase.px) * sc),
-      y: Math.round(dragBase.wy + (event.screenY - dragBase.py) * sc),
-    });
+  if (event.pointerType !== "touch") return;
+  if (dragStats) dragStats.moves += 1;
+  dragLatest = { screenX: event.screenX, screenY: event.screenY };
+  if (!dragBase) {
+    if (dragStats) dragStats.baseLate += 1; // outerPosition 还没回来：已记住最新点，就绪即补发
+    return;
   }
+  requestDockPos(dragPosOf(dragLatest));
 });
 
-orb.addEventListener("pointerup", async () => {
+orb.addEventListener("pointerup", async (event) => {
+  orbPressSeq += 1;
   if (pointerDownAt && !isDragging) {
     // 收起态下：1 秒内再次点击 = 清屏（垃圾桶态），不切换展开。
     if (collapsed && clearArmed) {
@@ -1477,14 +1563,40 @@ orb.addEventListener("pointerup", async () => {
       jsError(`收起联动失败：${err}`);
     }
   } else if (isDragging) {
-    // 拖拽结束：OS 已把窗口移到新位置，记下新「家」，便于之后从底部模式切回时归位
-    try {
-      const p = await getCurrentWindow().outerPosition();
-      orbHome = { x: p.x, y: p.y };
-    } catch (_) {}
+    if (event && event.pointerType === "touch") {
+      // 抬起点就是最终目标：先用它记「家」，再冲掉未落地的 rAF 位置。
+      // 不再用 outerPosition 兜底覆盖 —— 它可能早于最后一条 set_dock_position 执行，读到旧位置。
+      dragLatest = { screenX: event.screenX, screenY: event.screenY };
+      if (dragBase) orbHome = dragPosOf(dragLatest);
+      flushDockPos();
+    } else {
+      // 鼠标：OS 已把窗口移到新位置，记下新「家」，便于之后从底部模式切回时归位
+      try {
+        const p = await getCurrentWindow().outerPosition();
+        orbHome = { x: p.x, y: p.y };
+      } catch (_) {}
+    }
+    finishDragStats();
   }
+  isDragging = false;
+  dragBase = null;
+  dragLatest = null;
   pointerDownAt = null;
 });
+
+/** 拖动被系统打断（多指手势 / 失焦 / 被抢走）：冲掉最后位置并清理会话。 */
+function abortOrbDrag() {
+  orbPressSeq += 1;
+  if (isDragging && dragLatest && dragBase) flushDockPos();
+  finishDragStats();
+  isDragging = false;
+  dragBase = null;
+  dragLatest = null;
+  pointerDownAt = null;
+}
+for (const name of ["pointercancel", "lostpointercapture"]) {
+  orb.addEventListener(name, abortOrbDrag);
+}
 
 // 穿透的手动开关已经去掉：穿透现在完全由「选择」工具联动控制（见 applyToolPenetration）。
 // 之前为 spike 阶段保留的调试按钮（穿透开关 / 样式诊断）已移除，
