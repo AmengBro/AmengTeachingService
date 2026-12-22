@@ -42,6 +42,8 @@ import {
 } from "./ink-select.js";
 // 主题 / 深浅色：与 dock / 设置窗口共用同一套令牌计算（12-18 截图浮条等要跟深浅走）
 import { applyTheme, DEFAULT_SETTINGS } from "./theme.js";
+// 指针事件诊断（12-22，codex #2）：ink / dock 两侧 pointer 取证，定位悬浮球附近串线。
+import { createPointerDiag } from "./pointer-diag.js";
 
 // 本窗口自己的主题状态（settings-changed 可能是只带黑板键的补丁，不能把主题冲回默认）
 let inkTheme = DEFAULT_SETTINGS.theme;
@@ -72,6 +74,17 @@ const touchNEl = document.getElementById("touchN");
 const inkSelBoxEl = document.getElementById("inkSelBox");
 const touchDimsEl = document.getElementById("touchDims");
 const touchValidEl = document.getElementById("touchValid");
+
+// 指针诊断（12-22）：悬浮球附近串线取证。开调试窗（或 window.__AT_PTR_DIAG=true）全量记录
+// （move 每指节流），平时只在同 ID 短时大跳变时把最近事件环写进日志。详见 pointer-diag.js。
+const ptrDiag = createPointerDiag("ink", {
+  isEnabled: () => debugOn || window.__AT_PTR_DIAG === true,
+  log: (line) => invoke("js_log", { msg: line }).catch(() => {}),
+});
+ptrDiag.attach(window, (e) => {
+  const t = e.target;
+  return t && t.id ? `target=#${t.id}` : t && t.tagName ? `target=${t.tagName.toLowerCase()}` : "";
+});
 
 // ── 黑板设置抽屉（11-15）──────────────────────────────────────
 // 🔴 状态和 DOM 引用故意**提前**声明：settings-changed 监听器在 1000 行附近注册，
@@ -157,7 +170,17 @@ let penWidth = 3;
 //      **固定比例等比**跟涨，**任何时刻都不允许单边拉伸**。
 // 历史教训：旧实现把宽、高**分别**估算（外接/内接矩形取中值），数学上天然能长成任意椭圆；
 // 指示器又与实际擦除宽度对不上 ⇒ "被拉伸 + 看到的比擦掉的大 + 橡皮偏小"三症同源。
-let eraserWidth = 44; // 短边 = 唯一尺寸参数，同时也是**实际擦除宽度**
+let eraserWidth = 44; // 普通橡皮的用户设定短边（**实际擦除宽度**）；手掌拟合绝不写回这里
+/**
+ * 手掌临时橡皮的拟合短边（12-22）。
+ * 只作用于本次手掌手势：触点数模式误触发一次大橡皮后，若像旧实现那样写进
+ * `eraserWidth`，手势结束也不会恢复 ⇒ 后续普通橡皮一直沿用 320px 上限的大尺寸。
+ */
+let palmEraserWidth = 0;
+/** 当前生效的橡皮短边：手掌态取拟合临时值，其余一律回落到用户设定值。 */
+function currentEraserWidth() {
+  return eraserGesture === "palm" && palmEraserWidth > 0 ? palmEraserWidth : eraserWidth;
+}
 
 /** 普通橡皮工具（非手掌）的默认短边。 */
 const ERASER_DEFAULT_SHORT = 44;
@@ -218,7 +241,30 @@ function effectiveTool() {
 //   { type: "pen" | "eraser", color, width, points: [{x, y}] }
 let strokes = [];
 let redoStack = [];
-let active = null;
+/**
+ * 正在写的笔画（12-22 多指同时批注）。
+ *
+ * 旧实现只有一个全局 `active`：第二指落下不建新笔（12-11 修串线时的策略），
+ * 于是整屏只有一根手指能出墨。现在按触点分笔：
+ *   · 普通书写/橡皮：key = pointerId，每根手指各自采样（ownerId 过滤）、各自抬指提交；
+ *   · 手掌橡皮 / 右键临时橡皮：key = GESTURE_KEY，走各自专用分支，不与手指笔画混。
+ * 注意：所有读写在空表/单笔时与旧 `active` 语义等价；手势优先级（手掌 > 无边手势 >
+ * 选区 > 书写）仍在 pointerdown 里先于落笔判定。
+ */
+const GESTURE_KEY = "__gesture__";
+const activeStrokes = new Map();
+function activeStrokeOf(pointerId) {
+  return activeStrokes.get(pointerId) || null;
+}
+function gestureStroke() {
+  return activeStrokes.get(GESTURE_KEY) || null;
+}
+/** 清空全部进行中的笔画（回滚 pending / 手势抢占 / 翻页 / 退出），返回是否清掉了东西。 */
+function clearActiveStrokes() {
+  if (!activeStrokes.size) return false;
+  activeStrokes.clear();
+  return true;
+}
 
 // ── 笔迹选区（12-19 全选 / 套索）──────────────────────────────
 // 选中一批笔迹后整体移动 / 8 向缩放。只作用于笔迹，不碰贴图。
@@ -293,7 +339,7 @@ function bakePan() {
     s.points = s.points.map(toScreen);
     strokeBoxes.delete(s);
   }
-  if (active) active.points = active.points.map(toScreen);
+  for (const st of activeStrokes.values()) st.points = st.points.map(toScreen);
   for (const it of bbImages) {
     it.wx = (it.wx - panX) * viewScale;
     it.wy = (it.wy - panY) * viewScale;
@@ -458,7 +504,7 @@ function redraw() {
     // 视口剔除：无限平移下只画看得见的笔，绘制量与内容总量无关。
     if (strokeVisible(stroke)) paintStroke(stroke);
   }
-  if (active) paintStroke(active);
+  for (const st of activeStrokes.values()) paintStroke(st);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalCompositeOperation = "source-over";
   paintLassoPreview(); // 套索预览线叠在笔迹之上（屏幕坐标）
@@ -518,7 +564,8 @@ function demoPalmAt(x, y) {
     invoke("js_log", { msg: "[调试] 合成手掌拟合失败" }).catch(() => {});
     return;
   }
-  eraserWidth = circle.short;
+  // 🔴 12-22：不再写 eraserWidth（那是普通橡皮的用户设定值）。演示尺寸只存在于这一条笔画里
+  //    —— 否则一次调试就永久污染普通橡皮大小（同 #3 手掌尺寸泄漏）。
   invoke("js_log", {
     msg:
       `[调试] 合成手掌 触点=${pts.length} 圆心=(${Math.round(circle.cx)},` +
@@ -526,16 +573,15 @@ function demoPalmAt(x, y) {
       `橡皮短边=${circle.short} 长边=${Math.round(eraserHeightOf(circle.short))} 代价=${circle.raw.cost.toFixed(1)}` +
       `${circle.raw.degenerate ? " [退化保护]" : ""}`,
   }).catch(() => {});
-  // 真擦一条短带：宽度与指示器用的是同一个 eraserWidth —— 用来验证"看到的 = 擦掉的"。
+  // 真擦一条短带：宽度与指示器用的是同一个 circle.short —— 用来验证"看到的 = 擦掉的"。
   // 注意不能借 beginStroke()：它按"当前工具"决定 type，此刻工具还是笔，
   // 会提交成一条红色笔迹（踩过）。这里显式构造橡皮笔画。
-  active = { type: "eraser", color: penColor, width: eraserWidth, points: [] };
+  const demoStroke = { type: "eraser", color: penColor, width: circle.short, points: [] };
   for (let k = 0; k <= 20; k++) {
-    active.points.push({ x: toWorldX(circle.cx - 100 + (200 * k) / 20), y: toWorldY(circle.cy) });
+    demoStroke.points.push({ x: toWorldX(circle.cx - 100 + (200 * k) / 20), y: toWorldY(circle.cy) });
   }
-  strokes.push(active);
+  strokes.push(demoStroke);
   redoStack = [];
-  active = null;
   redraw();
   showEraserCursor(circle.cx, circle.cy, circle.short);
   // 中键松开时会立刻触发一次 pointerup → 那里"无触点且非手势态就藏指示器"，
@@ -662,7 +708,7 @@ function syncEraserCursor(x, y) {
   //    旧代码这里只认 "right"，于是 "palm" 会掉到下面的 else 被 hideEraserCursor()
   //    直接藏掉 —— 表现就是「大橡皮不显示 / 只闪一下」（实机反馈）。
   if (eraserGesture === "palm") {
-    showEraserCursor(palmCentroid.x, palmCentroid.y, eraserWidth);
+    showEraserCursor(palmCentroid.x, palmCentroid.y, currentEraserWidth());
     return;
   }
   // ② 右键临时橡皮：手势期间也要一直跟着（"笔模式下右键一按橡皮只闪一下"的旧根因）
@@ -700,7 +746,7 @@ setInterval(() => {
 }, 400);
 
 function beginStroke(ownerId = null) {
-  active = {
+  const stroke = {
     // 🔴 12-11 笔画归属：记下起笔手指。普通书写只有该 ID 的样本能进来、
     //    只有该 ID 抬起才能提交；手掌/右键/合成笔画不传 ID ⇒ null 不拦截。
     ownerId,
@@ -708,11 +754,15 @@ function beginStroke(ownerId = null) {
     color: penColor,
     // 用户设定的笔宽/橡皮宽是**屏幕 px**；笔画存世界坐标 ⇒ 要除缩放，
     // 绘制时 ctx 再乘回去，缩放后视觉粗细与设定值/指示器保持一致。
-    width: (effectiveTool() === "eraser" ? eraserWidth : penWidth) / viewScale,
+    // 手掌临时橡皮走 currentEraserWidth() 的拟合值，普通橡皮永远是 eraserWidth。
+    width: (effectiveTool() === "eraser" ? currentEraserWidth() : penWidth) / viewScale,
     points: [],
   };
+  // 12-22 多指同时书写：ownerId 为 null（手掌/右键）落 GESTURE_KEY，其余按触点 ID 各存一笔。
+  activeStrokes.set(ownerId === null || ownerId === undefined ? GESTURE_KEY : ownerId, stroke);
   // 真正动手了 ⇒ 工具栏上方的色板 / 清屏滑块该收起来（详见 notifyPanelsCollapse）
   notifyPanelsCollapse();
+  return stroke;
 }
 
 /**
@@ -910,13 +960,16 @@ function enterPalmEraser() {
     // 已在手掌态：用最新触点重算圆心与直径（正圆 ⇒ 没有朝向问题）
     if (circle) {
       palmCentroid = { x: circle.cx, y: circle.cy };
-      eraserWidth = circle.short;
+      // 12-22：拟合尺寸只写临时变量 palmEraserWidth，**绝不写回 eraserWidth** ——
+      // 否则触点数模式误触发一次大橡皮后，手势结束也不恢复，普通橡皮被永久撑大。
+      palmEraserWidth = circle.short;
       // 🔴 必须把新尺寸同步进**当前笔画**。
-      // `active.width` 是 beginStroke() 那一刻对 eraserWidth 的**快照**，而手掌刚落下时
-      // 触点还少、拟合直径偏小；若不同步，之后整条擦除都会一直用那个偏小的宽度 ——
-      // 表现就是「指示器明明是大矩形，却擦不掉 / 只擦出细细一条」（实机反馈）。
-      if (active) active.width = eraserWidth;
-      showEraserCursor(palmCentroid.x, palmCentroid.y, eraserWidth);
+      // `stroke.width` 是 beginStroke() 那一刻的快照，而手掌刚落下时触点还少、
+      // 拟合直径偏小；若不同步，之后整条擦除都会一直用那个偏小的宽度。
+      // 笔画 width 存世界单位（屏幕 px ÷ viewScale）；旧版漏了除缩放，放大视图时大橡皮会偏宽。
+      const g = gestureStroke();
+      if (g) g.width = palmEraserWidth / viewScale;
+      showEraserCursor(palmCentroid.x, palmCentroid.y, palmEraserWidth);
     }
     // 这一支走不到下方的 beginStroke()（那只在"切入手掌态"时调），
     // 所以工具面板的收起通知也得在这里补一次，否则"手掌已在屏上、又落下手指去写字"
@@ -924,10 +977,12 @@ function enterPalmEraser() {
     notifyPanelsCollapse();
     return;
   }
-  // 从出墨态切入：丢弃 pending 笔画（实时出墨 → 判定为手掌 → 回滚）
-  active = null;
+  // 从出墨态切入：丢弃 pending 笔画（实时出墨 → 判定为手掌 → 回滚；多指时全部回滚）
+  clearActiveStrokes();
   redraw();
   if (toolBeforeGesture === null) toolBeforeGesture = tool;
+  // 先备好临时尺寸再切 eraserGesture，让 subsequent beginStroke 的 currentEraserWidth 取到拟合值
+  palmEraserWidth = circle ? circle.short : 0;
   eraserGesture = "palm";
   // 拟合退化时退回「包围盒中心」，**绝不留 (0,0)** —— 否则会在屏幕左上角凭空擦一下。
   const bb0 = circle ? null : palmBoundingBox();
@@ -936,7 +991,6 @@ function enterPalmEraser() {
     : bb0
       ? { x: bb0.cx, y: bb0.cy }
       : palmCentroid;
-  if (circle) eraserWidth = circle.short;
   // 标定日志：**一次手势只记一条**（不是每帧刷屏）。
   // 一行里同时给出「判据值」与「结果值」，真机上调参只靠它：
   //   · 两条判据各自的阈值与实测值都打出来 —— 不管用哪条都能据此定合适的 %
@@ -959,9 +1013,9 @@ function enterPalmEraser() {
         `${circle.raw && circle.raw.degenerate ? " [退化保护]" : ""}`,
     }).catch(() => {});
   }
-  beginStroke();
-  active.points.push({ x: toWorldX(palmCentroid.x), y: toWorldY(palmCentroid.y) });
-  showEraserCursor(palmCentroid.x, palmCentroid.y, eraserWidth);
+  const palmStroke = beginStroke();
+  palmStroke.points.push({ x: toWorldX(palmCentroid.x), y: toWorldY(palmCentroid.y) });
+  showEraserCursor(palmCentroid.x, palmCentroid.y, currentEraserWidth());
   redraw();
 }
 
@@ -969,19 +1023,24 @@ function enterPalmEraser() {
 function enterRightEraser(e) {
   if (toolBeforeGesture === null) toolBeforeGesture = tool;
   eraserGesture = "right";
-  beginStroke();
-  active.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
+  // 右键手势不与其它手指正在写的半截笔画共存（旧版 beginStroke 覆盖单 active，同样丢弃）
+  clearActiveStrokes();
+  const g = beginStroke();
+  g.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
   showEraserCursor(e.clientX, e.clientY, eraserWidth);
   redraw();
 }
 
 /** 结束临时橡皮手势：提交橡皮笔画、清状态、藏光标。 */
 function endEraserGesture() {
-  if (active && active.points.length) {
-    strokes.push(active);
+  const g = gestureStroke();
+  if (g && g.points.length) {
+    strokes.push(g);
     redoStack = [];
   }
-  active = null;
+  activeStrokes.delete(GESTURE_KEY);
+  // 12-22：手掌临时尺寸在本手势结束即失效 ⇒ 后续普通橡皮回到用户设定值
+  palmEraserWidth = 0;
   eraserGesture = null;
   hideEraserCursor();
   redraw();
@@ -1289,7 +1348,7 @@ canvas.addEventListener("pointerdown", (e) => {
       if (imgA && imgA === imgB) {
         // 可能第一指先在拖这张图 ⇒ 撤销拖图 / resize 会话，避免两套 move 打架。
         abortBbSessions();
-        if (active) { active = null; redraw(); }
+        if (clearActiveStrokes()) redraw();
         syncBbWorld(imgA); // 取最新世界尺寸与中心
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         const cx = (pts[0].x + pts[1].x) / 2;
@@ -1326,8 +1385,8 @@ canvas.addEventListener("pointerdown", (e) => {
       inkSelHandleHit(pts[0].x, pts[0].y) === null;
     if (singleSelectBlank || n >= 2) {
       abortBbSessions();
-      // 多指落下 ⇒ 撤销正在写的这一笔（PLAN 待拍板 #2 已确认：希沃口径），不进 strokes
-      if (active) { active = null; redraw(); }
+      // 多指落下 ⇒ 撤销正在写的笔画（PLAN 待拍板 #2 已确认：希沃口径），不进 strokes
+      if (clearActiveStrokes()) redraw();
       const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
       const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
       const dist = pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
@@ -1423,12 +1482,13 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
 
-  // 第一根手指落笔：先实时出墨（后悔窗口），后续触点会触发手掌判定并回滚
-  if (!active) {
-    // 绑定起笔手指：第二指随后落下只进 activePointers（供手掌判定），不再往这一笔里塞点。
-    beginStroke(e.pointerId);
+  // 12-22 多指同时批注：每根落下的手指各自建一笔（旧版 `if (!active)` 只有第一指能出墨），
+  // 各自按 pointerId 采样、各自抬指提交；触点数够手掌阈值时下面仍整体回滚切大橡皮。
+  if (!activeStrokeOf(e.pointerId)) {
+    // 绑定起笔手指：只有该 ID 的 move 样本写进这一笔，别的指头不串线。
+    const st = beginStroke(e.pointerId);
     // 存**世界坐标**：平移后这一笔仍钉在黑板上的同一位置，不会跟着视口跑。
-    active.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
+    st.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
     redraw();
   }
   if (isPalm()) enterPalmEraser();
@@ -1527,9 +1587,10 @@ canvas.addEventListener("pointermove", (e) => {
   if (eraserGesture === "right") {
     if (samples) samples.forEach(applyMove); else applyMove(e);
     syncEraserCursor(e.clientX, e.clientY);
-    if (active) {
-      if (samples) samples.forEach((ce) => active.points.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) }));
-      else active.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
+    const g = gestureStroke();
+    if (g) {
+      if (samples) samples.forEach((ce) => g.points.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) }));
+      else g.points.push({ x: toWorldX(e.clientX), y: toWorldY(e.clientY) });
       redraw();
     }
     return;
@@ -1538,14 +1599,15 @@ canvas.addEventListener("pointermove", (e) => {
   if (eraserGesture === "palm") {
     if (samples) samples.forEach(applyMove); else applyMove(e);
     updateHudTouch();
-    // 用最新触点更新质心与尺寸（内部会把新宽度同步进 active.width）
+    // 用最新触点更新质心与尺寸（内部会把新宽度同步进 gestureStroke().width）
     enterPalmEraser();
     // 🔴 擦除路径点必须用**拟合圆心** palmCentroid，不能用包围盒中心 bb.cx/bb.cy：
     // 指示器画的就是拟合圆心（+偏移），两者若不同源会**错位** —— 手指看到的擦除框在 A 处，
     // 实际擦掉的却在 B 处，看起来就是"橡皮擦不掉"。
-    if (active) {
+    const g = gestureStroke();
+    if (g) {
       // 拟合圆心是**屏幕坐标**（指示器画在屏幕上），落成擦除路径要转世界坐标。
-      active.points.push({ x: toWorldX(palmCentroid.x), y: toWorldY(palmCentroid.y) });
+      g.points.push({ x: toWorldX(palmCentroid.x), y: toWorldY(palmCentroid.y) });
       redraw();
     }
     return;
@@ -1554,12 +1616,14 @@ canvas.addEventListener("pointermove", (e) => {
   if (samples) samples.forEach(applyMove); else applyMove(e);
   updateHudTouch();
   if (effectiveTool() === "eraser") syncEraserCursor(e.clientX, e.clientY);
-  if (!active) return;
-  // 🔴 12-11 串笔修复：合并事件**逐样本**按 ownerId 过滤；第二指的抖动点不再
-  //    被 push 进第一指的笔画（renderer 的 lineTo 才会画出的那条飞线）。
-  const owned = strokeSamplesFor(samples, e, active.ownerId);
+  // 12-22 多指同时书写：按**本事件的 pointerId** 找自己的那一笔（旧版只有一个 active）。
+  const st = activeStrokeOf(e.pointerId);
+  if (!st) return;
+  // 🔴 12-11 串笔修复：合并事件**逐样本**按 ownerId 过滤；别的触点的抖动点不进来
+  //    （renderer 的 lineTo 才会画出的那条飞线）。
+  const owned = strokeSamplesFor(samples, e, st.ownerId);
   for (const ce of owned) {
-    active.points.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) });
+    st.points.push({ x: toWorldX(ce.clientX), y: toWorldY(ce.clientY) });
   }
   if (owned.length) redraw();
 });
@@ -1618,14 +1682,15 @@ function endPointer(e) {
     return;
   }
 
-  // 🔴 12-11 笔画归属：只有起笔那根手指抬起 / 取消才提交这一笔。
-  //    第二指先抬（含 pointercancel）不得提前结束第一指正在写的笔画。
-  if (active && shouldCommitStroke(e.pointerId, active.ownerId)) {
-    if (active.points.length) {
-      strokes.push(active);
+  // 🔴 12-11 笔画归属 / 12-22 多指：每根手指只收尾自己那一笔。
+  //    第二指抬起（含 pointercancel）不会提前结束第一指仍在写的笔画，反之亦然。
+  const st = activeStrokeOf(e.pointerId);
+  if (st && shouldCommitStroke(e.pointerId, st.ownerId)) {
+    if (st.points.length) {
+      strokes.push(st);
       redoStack = [];
     }
-    active = null;
+    activeStrokes.delete(e.pointerId);
   }
   // 调试入口保留期内不藏（否则中键一松手圆就没了）
   if (activePointers.size === 0 && performance.now() >= demoHoldUntil) hideEraserCursor();
@@ -1652,10 +1717,11 @@ listen("tool-change", (event) => {
   if (tool !== "eraser") {
     hideEraserCursor();
   }
-  if (active) {
-    strokes.push(active);
-    active = null;
+  // 切工具时所有进行中的笔画一并提交（多指时可能同时有几笔，别丢字）
+  for (const st of activeStrokes.values()) {
+    if (st.points.length) strokes.push(st);
   }
+  activeStrokes.clear();
   redraw();
   // 切到笔 / 橡皮时立刻收起图片操作条：它是 z-index 8 的真按钮，留着会挡落笔。
   renderBbToolbar();
@@ -1705,8 +1771,8 @@ listen("pen-width", (event) => {
 
 listen("undo", () => {
   clearInkSelection(); // 选中笔迹可能被撤掉，引用会失效 ⇒ 先清选区
-  if (active) {
-    active = null;
+  if (activeStrokes.size) {
+    activeStrokes.clear(); // 撤销优先取消进行中的笔画（可能多笔）
   } else if (strokes.length) {
     redoStack.push(strokes.pop());
   } else if (clearStack.length) {
@@ -1731,7 +1797,7 @@ listen("clear-ink", () => {
   clearStack.push(strokes.slice()); // 快照留底，清屏才可逆
   strokes = [];
   redoStack = [];
-  active = null;
+  activeStrokes.clear();
   redraw();
 });
 
@@ -2068,7 +2134,8 @@ listen("request-load", async (event) => {
     clearInkSelection(); // 整批替换 strokes，旧选区引用全部作废
     strokes = parsed;
     redoStack = [];
-    active = null;
+    activeStrokes.clear();
+    palmEraserWidth = 0;
     redraw();
     // 🔴 加载成功 ⇒ **墨迹必须可见**（2026-11-01 修「加载墨迹功能损坏」）。
     //   画布的显隐由 dock 广播的 `ink-visible` 控制（canvas.style.opacity），
@@ -2794,7 +2861,8 @@ function renderBbPager() {
 function cancelBbPageInteractions() {
   panGesture = null;
   eraserGesture = null;
-  active = null;
+  activeStrokes.clear();
+  palmEraserWidth = 0;
   hideEraserCursor();
   abortBbSessions();
   selectBbImage(null);
@@ -2882,10 +2950,12 @@ function bakeBbPage(page) {
 
 function bakeAllBlackboardPages() {
   saveCurrentBbPage();
-  // 正在写的半截笔画也按当前视口烘回去（与旧 bakePan 行为一致）
-  if (active && Array.isArray(active.points)) {
-    const px = panX, py = panY, s = viewScale;
-    active.points = active.points.map((p) => ({ x: (p.x - px) * s, y: (p.y - py) * s }));
+  // 正在写的半截笔画也按当前视口烘回去（多指时可能同时有几笔）
+  for (const st of activeStrokes.values()) {
+    if (Array.isArray(st.points)) {
+      const px = panX, py = panY, s = viewScale;
+      st.points = st.points.map((p) => ({ x: (p.x - px) * s, y: (p.y - py) * s }));
+    }
   }
   for (const page of bbPages) bakeBbPage(page);
   // 当前页对象已烘成屏幕系 ⇒ 重新挂回全局并复位视口
@@ -3412,7 +3482,8 @@ async function exitBlackboard() {
   strokes = [];
   redoStack = [];
   clearStack = [];
-  active = null;
+  activeStrokes.clear();
+  palmEraserWidth = 0;
   resetBlackboardPages();
   hideEraserCursor();
   // 退出即回到单屏世界：pan / scale / 平移会话全部复位（内容已清空，不用 bake）。

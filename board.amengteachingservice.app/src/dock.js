@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { applyTheme, DEFAULT_SETTINGS, mix } from "./theme.js";
+// 指针事件诊断（12-22，codex #2）：ink / dock 两侧 pointer 取证，定位悬浮球附近串线。
+import { createPointerDiag } from "./pointer-diag.js";
 
 /**
  * 前端异常写进后端日志。
@@ -33,6 +35,19 @@ const popColor = document.getElementById("popColor");
 const popClear = document.getElementById("popClear");
 const popInkSelect = document.getElementById("popInkSelect");
 const more = document.getElementById("more");
+
+// 指针诊断（12-22）：dock 侧同样记录，与 ink 的 [ptr-diag] 行按时间戳/id 对照。
+// 只在开调试窗（或 window.__AT_PTR_DIAG=true）时全量；平时仅同 ID 短时大跳变吐上下文环。
+const ptrDiag = createPointerDiag("dock", {
+  isEnabled: () => settings.showDebug === true || window.__AT_PTR_DIAG === true,
+  log: (line) => invoke("js_log", { msg: line }).catch(() => {}),
+});
+ptrDiag.attach(window, (e) => {
+  const t = e.target;
+  if (!t) return "";
+  if (t.id) return `target=#${t.id}`;
+  return t.tagName ? `target=${t.tagName.toLowerCase()}` : "";
+});
 const draftList = document.getElementById("draftList");
 const draftItems = document.getElementById("draftItems");
 /** 「退出放映」按钮（仅 PPT 放映态显示，见 applyPptBar）。 */

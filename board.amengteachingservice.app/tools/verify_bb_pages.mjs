@@ -92,7 +92,7 @@ console.log("== C. 黑板分页状态机（src/ink.js） ==");
   t("C3  切页：先存当前页 → 摘当前页图片 DOM → 换入目标页全局 → 挂回目标页图片 → 恢复视口",
     /function gotoBbPage\(index\) \{[\s\S]{0,1300}?saveCurrentBbPage\(\);[\s\S]{0,520}?bbPageIndex = next;[\s\S]{0,320}?strokes = page\.strokes;[\s\S]{0,760}?bbLayer\.appendChild\(it\.el\);[\s\S]{0,200}?setView\(page\.view\.panX, page\.view\.panY, page\.view\.scale\);/.test(js));
   t("C4  切页前取消进行中的交互（半截笔画/手势/拖图/缩放/选中）",
-    /function cancelBbPageInteractions\(\) \{[\s\S]{0,320}?panGesture = null;[\s\S]{0,80}?eraserGesture = null;[\s\S]{0,60}?active = null;[\s\S]{0,200}?abortBbSessions\(\);[\s\S]{0,80}?selectBbImage\(null\);/.test(js));
+    /function cancelBbPageInteractions\(\) \{[\s\S]{0,320}?panGesture = null;[\s\S]{0,80}?eraserGesture = null;[\s\S]{0,60}?activeStrokes\.clear\(\);[\s\S]{0,60}?palmEraserWidth = 0;[\s\S]{0,200}?abortBbSessions\(\);[\s\S]{0,80}?selectBbImage\(null\);/.test(js));
   t("C5  新建页：保存当前页后在当前页之后插入空页并切过去",
     /function addBbPage\(\) \{[\s\S]{0,260}?saveCurrentBbPage\(\);[\s\S]{0,140}?bbPages\.splice\(insertAt, 0, newBbPage\(\)\);[\s\S]{0,120}?gotoBbPage\(insertAt\);/.test(js));
   t("C6  进入黑板重置为单张空页（多页不跨会话保留）",

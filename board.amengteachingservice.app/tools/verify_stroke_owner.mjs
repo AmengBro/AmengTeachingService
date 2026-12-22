@@ -71,15 +71,28 @@ t("E1 import 了 stroke-owner 模块", /from "\.\/stroke-owner\.js"/.test(ink)
 t("E2 beginStroke 接收并写入 ownerId", /function beginStroke\(ownerId = null\)/.test(ink)
   && /ownerId,\s*\n\s*type:/.test(ink));
 t("E3 普通书写起笔传 e.pointerId", /beginStroke\(e\.pointerId\)/.test(ink));
-t("E4 普通书写采样按 ownerId 逐样本过滤",
-  /const owned = strokeSamplesFor\(samples, e, active\.ownerId\)/.test(ink)
-  && /for \(const ce of owned\)/.test(ink));
-t("E5 抬指提交验 ownerId（pointerup/cancel 同源）",
-  /shouldCommitStroke\(e\.pointerId, active\.ownerId\)/.test(ink));
-t("E6 手掌/右键仍用无主笔画（保留多指语义）",
-  (ink.match(/beginStroke\(\);/g) || []).length >= 2);
+t("E4 普通书写采样按本指笔画 + ownerId 逐样本过滤",
+  /const st = activeStrokeOf\(e\.pointerId\);[\s\S]{0,260}?const owned = strokeSamplesFor\(samples, e, st\.ownerId\)/.test(ink)
+  && /for \(const ce of owned\)/.test(ink) && /st\.points\.push/.test(ink));
+t("E5 抬指提交验本指笔画 + ownerId（pointerup/cancel 同源）",
+  /const st = activeStrokeOf\(e\.pointerId\);[\s\S]{0,200}?shouldCommitStroke\(e\.pointerId, st\.ownerId\)/.test(ink));
+t("E6 手掌/右键仍用无主笔画（GESTURE_KEY，不与手指笔画混）",
+  /beginStroke\(ownerId = null\)/.test(ink) && /const g = beginStroke\(\);/.test(ink)
+  && /const palmStroke = beginStroke\(\);/.test(ink) && /GESTURE_KEY/.test(ink));
 t("E7 无边多指分流优先级未动（手掌判定仍先于手势）",
   /if \(n >= 2 && isPalm\(\)\)/.test(ink) && /if \(panEnabled\(\) && !eraserGesture\)/.test(ink));
+t("E8 12-22 多指同时书写：每根触点在 pointerdown 各自建笔（不再 !active 单笔）",
+  /const activeStrokes = new Map\(\)/.test(ink)
+  && /if \(!activeStrokeOf\(e\.pointerId\)\) \{[\s\S]{0,220}?const st = beginStroke\(e\.pointerId\)/.test(ink)
+  && !/if \(!active\) \{\s*\n\s*\/\/ 绑定起笔手指/.test(ink));
+t("E9 redraw / bake / 退出手势都遍历所有活动笔画",
+  /for \(const st of activeStrokes\.values\(\)\) paintStroke\(st\)/.test(ink)
+  && /for \(const st of activeStrokes\.values\(\)\) st\.points = st\.points\.map\(toScreen\)/.test(ink)
+  && /function clearActiveStrokes\(\)/.test(ink));
+t("E10 手掌抢占回滚全部 pending 笔画；切页/退出/加载清空并复位临时手掌尺寸",
+  /\/\/ 从出墨态切入[\s\S]{0,200}?clearActiveStrokes\(\);/.test(ink)
+  && /activeStrokes\.clear\(\);\s*\n\s*palmEraserWidth = 0;/.test(ink)
+  && /activeStrokes\.clear\(\);[\s\S]{0,80}?resetBlackboardPages\(\);/.test(ink));
 
 console.log("== F. 语法 ==");
 for (const f of ["src/stroke-owner.js", "src/ink.js"]) {

@@ -340,7 +340,7 @@ t("G10 手势分流排在「选择 / 书写」之前，且手掌判定优先（b
   js.indexOf("if (panEnabled() && !eraserGesture) {") < js.indexOf('blackboard && tool === "select"')
   && /if \(n >= 2 && isPalm\(\)\) [\s\S]{0,180}?enterPalmEraser\(\);/.test(js));
 t("G11 2~3 指 / 选择空白进入手势并撤销正在写的这一笔（希沃口径）",
-  /if \(singleSelectBlank \|\| n >= 2\) \{[\s\S]{0,220}?if \(active\) \{ active = null; redraw\(\); \}[\s\S]{0,420}?panGesture = \{/.test(js));
+  /if \(singleSelectBlank \|\| n >= 2\) \{[\s\S]{0,220}?if \(clearActiveStrokes\(\)\) redraw\(\);[\s\S]{0,420}?panGesture = \{/.test(js));
 t("G12 平移按触点中点位移反向移动视口原点，pan 不设上下限（12-11 变换移入 gesture-lock）",
   /panZoomNextView\(panGesture, \{ cx, cy, dist \}, viewScale\)/.test(js)
   && /from "\.\/gesture-lock\.js"/.test(js)
@@ -404,7 +404,7 @@ t("H6  3 指 / 选择空白单指只平移不缩放（开局即锁 pan；12-14 �
   /kind: initialGestureKind\(\{ count: pts\.length, dist \}\)/.test(js)
   && /panGesture\.kind === null && pts\.length !== 2\) panGesture\.kind = "pan"/.test(js));
 t("H7  落笔宽度除 scale（缩放后视觉粗细与设定值/橡皮指示器一致）",
-  /width: \(effectiveTool\(\) === "eraser" \? eraserWidth : penWidth\) \/ viewScale/.test(js));
+  /width: \(effectiveTool\(\) === "eraser" \? currentEraserWidth\(\) : penWidth\) \/ viewScale/.test(js));
 t("H8  syncBbWorld 存世界固有尺寸 iw/ih，保存包围盒用 iw/ih 不用 offsetWidth（12-18 起按所属页视口、离屏退回 style 宽高）",
   /const w = item\.el\.offsetWidth \|\| parseFloat\(item\.el\.style\.width\) \|\| 0;/.test(js)
   && /item\.iw = w \/ sc;/.test(js)

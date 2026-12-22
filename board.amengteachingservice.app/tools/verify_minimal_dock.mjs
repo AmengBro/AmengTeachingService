@@ -125,6 +125,11 @@ t("D8  抽屉与菜单互斥：toggleBbPanel 开时关菜单；toggleBbMoreMenu 
   /function toggleBbPanel[\s\S]{0,200}?if \(on\) closeBbMoreMenu\(\);/.test(js)
   && /function toggleBbMoreMenu[\s\S]{0,220}?if \(on\) closeBbPanel\(\);/.test(js));
 
+console.log("== F. 12-22 工具栏间距（重做 ↔ 更多） ==");
+t("F1  redo 与 more 之间的 .sep 左右留白收紧到 1px（原 4px）",
+  /\.sep \{ width: 0\.5px; height: var\(--sep-h\); background: var\(--stroke-control\); margin: 0 1px; \}/.test(dock)
+  && !/\.sep \{[^}]*margin: 0 4px/.test(dock));
+
 console.log("== E. 语法 ==");
 for (const f of ["src/ink.js", "src/dock.js"]) {
   let ok = true, err = "";

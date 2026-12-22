@@ -259,7 +259,10 @@
     /* ⑪ 色块规则：只有「笔」的指示条跟随当前笔色；橡皮 / 选择 / 撤销等用主题色。 */
     .tool.on[data-tool="pen"]::after { background: var(--tool-active); }
 
-    .sep { width: 0.5px; height: var(--sep-h); background: var(--stroke-control); margin: 0 4px; }
+    /* 12-22：收紧「重做」与「更多」之间的分隔线左右留白（原 4px → 1px）。
+       非放映时 #pptExit 隐藏，.sep 正好夹在 redo 与 more 之间；配合 #bar gap:2px，
+       两按钮中心距明显缩短，同时保留分隔线。 */
+    .sep { width: 0.5px; height: var(--sep-h); background: var(--stroke-control); margin: 0 1px; }
 
     /* 单一亚克力面：整条工具栏只有一层半透明玻璃，彻底消除「半透明圆叠半透明矩形」
        的双倍不透明度重影。
