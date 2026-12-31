@@ -248,8 +248,9 @@ t("F4  两张可折叠卡片（黑板设置 / 展台设置）",
   && /\.bbCard\.collapsed \.bbCardBody \{ display: none; \}/.test(html));
 t("F5  背景色两个色块（灰绿 / 黑）",
   hasHtml(/data-bg="#35544A"/) && hasHtml(/data-bg="#1A1A1A"/));
-t("F6  无边黑板 TorF 两档",
-  hasHtml(/data-toggle="borderless"/) && hasHtml(/data-val="off"/) && hasHtml(/data-val="on"/));
+t("F6  多指手势两档（多人书写 off / 操作黑板 on，底层仍 borderless 键）",
+  hasHtml(/data-toggle="borderless"/) && hasHtml(/data-val="off"[^>]*>多人书写</)
+  && hasHtml(/data-val="on"[^>]*>操作黑板</) && hasHtml(/bbRowLabel">多指手势</));
 t("F7  展台设置：摄像头下拉 / 左右旋转 / 手动对焦 / 冻结开关",
   hasHtml(/<select id="bbStageCam"/) && hasHtml(/data-stage="rotL"/)
   && hasHtml(/data-stage="rotR"/) && hasHtml(/data-stage="focus"/)

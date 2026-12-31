@@ -98,7 +98,11 @@ const BB_BG_DEFAULT = "#35544A";
 let bbBgColor = BB_BG_DEFAULT;
 /** board | stage —— 本轮只影响底栏与抽屉，不改画布行为。 */
 let bbMode = "board";
-/** 无边黑板开关：本轮只存状态；M3 无限平面将来按它 + 模式门控。 */
+/**
+ * 多指手势开关（UI 原名「无边黑板」，底层字段仍叫 borderlessBlackboard 兼容旧配置）：
+ *   on  = 操作黑板：多指平移 / 缩放黑板（原「无边黑板」行为，panEnabled 见下）
+ *   off = 多人书写：每指各自成笔（activeStrokes 按 pointerId 并发）
+ */
 let borderlessBlackboard = false;
 /** 展台侧只记状态，等 com 后端接入后由 syncStageControls() 一次性下发。 */
 const stageState = { device: "", rotation: 0, frozen: false, focusPending: false };
@@ -2685,9 +2689,9 @@ function setBbBgColor(color) {
 }
 
 /**
- * 无边黑板开关：**真的改变画布行为**（11-21 M3 第一刀）。
- * 开启 ⇒ 允许 pan 变化（画面不动，用户拖一下才走）；
- * 关闭 ⇒ bakePan() 把内容烘回屏幕系、pan 归零 ⇒ 逐像素回退旧版。
+ * 多指手势开关（旧称「无边黑板」，11-21 M3 第一刀）：**真的改变画布行为**。
+ * on  = 操作黑板：允许 pan/缩放变化（画面不动，用户拖一下才走）；
+ * off = 多人书写：bakePan() 把内容烘回屏幕系、pan 归零，每指各自落笔。
  * 只在黑板态生效；普通透明批注层 pan 恒 0。
  */
 function setBorderlessBlackboard(on, persist = true) {
