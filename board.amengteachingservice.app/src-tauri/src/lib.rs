@@ -2778,10 +2778,10 @@ fn quit_app(app: tauri::AppHandle) {
 // 🔴 为什么前端**主动查询**而不是后端 emit：emit 早于 WebView 加载完会被丢
 //    （项目老坑）。前端脚本跑到末尾时 invoke 一次，一定拿得到。
 // 🔴 `--side` 是**命令行**参数，与翻页器 URL 里的 `?side=left/right` 毫无关系：
-//    前者改 dock「更多」按钮为「退出程序」，后者是翻页小窗认领左右身份。
+//    前者在 dock「更多」右侧追加并显示「退出程序」按钮，后者是翻页小窗认领左右身份。
 #[derive(Debug, Clone, Default)]
 struct LaunchFlags {
-    /// --side：dock「更多」⇒「退出程序」，点击直接退出（作为别的程序的侧挂批注工具时用）
+    /// --side：dock「更多」右侧显示「退出程序」按钮，点击直接退出（作为别的程序的侧挂批注工具时用）
     side: bool,
     /// --snapshot：启动后直接抓一帧屏幕，作为**可移动贴图**进入黑板
     snapshot: bool,

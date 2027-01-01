@@ -53,10 +53,11 @@ const draftItems = document.getElementById("draftItems");
 /** 「退出放映」按钮（仅 PPT 放映态显示，见 applyPptBar）。 */
 const pptExit = document.getElementById("pptExit");
 /**
- * --side 启动模式：dock「更多」按钮被改造成「退出程序」，点击直接退出。
- * 由文件末尾主动查询 get_launch_flags 设置（不靠 emit，避开 WebView 未加载完被丢的坑）。
+ * --side 启动模式：「更多」右侧的「退出程序」按钮（默认隐藏，靠 #stack.side-mode 显示）。
+ * 由文件末尾主动查询 get_launch_flags 打开（不靠 emit，避开 WebView 未加载完被丢的坑）。
+ * 「更多」按钮本身不再被改造，面板仍可正常打开。
  */
-let sideQuitMode = false;
+const sideQuit = document.getElementById("sideQuit");
 // ── PPT 放映态（置底策略 / 隐藏工具栏用）───────────────────────
 // 翻页按钮 UI 已移到批注层 ink（固定屏幕左右下角，不随工具栏动）；
 // dock 只消费 ppt-state 驱动「置底策略」与「隐藏工具栏」。
@@ -732,6 +733,12 @@ if (pptExit) {
     emit("ppt-exit").catch(() => {});
   });
 }
+// --side 模式的独立退出按钮（在「更多」右侧）：点击直接走完整退出（与托盘一致）。
+if (sideQuit) {
+  sideQuit.addEventListener("click", () => {
+    invoke("quit_app").catch((err) => jsError(`退出失败：${err}`));
+  });
+}
 
 // ── 工具按钮 ─────────────────────────────────────────────────
 document.querySelectorAll("[data-tool]").forEach((el) => {
@@ -750,11 +757,6 @@ document.querySelectorAll("[data-tool]").forEach((el) => {
       return;
     }
     if (name === "more") {
-      // --side 模式：这一个按钮已是「退出程序」，点了直接走完整退出（与托盘一致）。
-      if (sideQuitMode) {
-        invoke("quit_app").catch((err) => jsError(`退出失败：${err}`));
-        return;
-      }
       panel = panel === "more" ? null : "more";
       render();
       return;
@@ -1647,27 +1649,13 @@ loadSettings();
 
 // ── 启动参数 --side（外部程序命令行拉起）────────────────────────
 // 主动查询而非等后端 emit：脚本跑到末尾 WebView 已就绪，invoke 一定拿得到。
-// 把「更多」按钮就地改造成「退出程序」——不新增/删除 DOM，避免碰 render 的
-// [data-tool] 循环与底部模式的显示规则；只换图标、文案、data-tool 语义由
-// sideQuitMode 变量接管（见 click handler）。
-const moreBtnEl = document.querySelector('[data-tool="more"]');
+// 「更多」按钮原样保留；在它右侧追加的 #sideQuit 默认隐藏，这里给 #stack
+// 加 side-mode 显示出来，并重新贴合窗口宽度（横条变宽，右下角锚点往里长）。
 invoke("get_launch_flags").then((flags) => {
   if (!flags || !flags.side) return;
-  sideQuitMode = true;
-  if (moreBtnEl) {
-    moreBtnEl.title = "退出程序";
-    moreBtnEl.setAttribute("aria-label", "退出程序");
-    const span = moreBtnEl.querySelector("span");
-    if (span) span.textContent = "退出";
-    const svg = moreBtnEl.querySelector("svg");
-    if (svg) {
-      // 电源图标（ lucide power ），与「退出」语义相符，不用 emoji
-      svg.innerHTML =
-        '<path d="M12 2v10" />' +
-        '<path d="M18.4 6.6a9 9 0 1 1-12.8 0" />';
-    }
-  }
-  invoke("js_log", { msg: "[启动] --side：更多按钮已改为退出程序" }).catch(() => {});
+  stack.classList.add("side-mode");
+  fitToContent(0);
+  invoke("js_log", { msg: "[启动] --side：「更多」右侧已显示退出按钮" }).catch(() => {});
 }).catch((err) => jsError(`查询启动标志失败：${err}`));
 
 // 终点标记：能走到这里，说明上面所有绑定都已注册完毕。

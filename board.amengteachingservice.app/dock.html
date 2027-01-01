@@ -264,6 +264,10 @@
        两按钮中心距明显缩短，同时保留分隔线。 */
     .sep { width: 0.5px; height: var(--sep-h); background: var(--stroke-control); margin: 0 1px; }
 
+    /* --side 启动模式的「退出程序」按钮（位于「更多」右侧）：默认隐藏，仅 side-mode 出现 */
+    #sideQuit { display: none; }
+    #stack.side-mode #sideQuit { display: flex; }
+
     /* 单一亚克力面：整条工具栏只有一层半透明玻璃，彻底消除「半透明圆叠半透明矩形」
        的双倍不透明度重影。
        形状**不用 mask**——mask 与 backdrop-filter 叠加时，部分 WebView2 会在圆形
@@ -894,6 +898,12 @@
         </button>
         <button class="tool" data-tool="more" type="button" title="更多" aria-label="更多">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="1.6" fill="currentColor" /><circle cx="12" cy="12" r="1.6" fill="currentColor" /><circle cx="19" cy="12" r="1.6" fill="currentColor" /></svg>
+        </button>
+        <!-- --side 启动模式专用：「更多」右侧的「退出程序」按钮。
+             默认隐藏，仅 stack.side-mode 时显示（见 dock.js 尾部 get_launch_flags 接线）。
+             「更多」面板本身保留可用，不再被改造成退出按钮。 -->
+        <button class="tool" id="sideQuit" type="button" title="退出程序" aria-label="退出程序">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.8 0" /></svg>
         </button>
       </div>
 

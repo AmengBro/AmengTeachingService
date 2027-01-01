@@ -2,7 +2,7 @@
  * 启动参数 --side / --snapshot 探针（12-11）。
  *
  * 外部程序命令行拉起 AmengBoard 时：
- *   --side     ⇒ dock「更多」变「退出程序」，点击 invoke quit_app
+ *   --side     ⇒ dock「更多」右侧新增「退出程序」按钮（默认隐藏，side-mode 显示），点击 invoke quit_app
  *   --snapshot ⇒ ink 启动即抓一帧电脑屏幕，作可移动贴图进黑板
  *
  * 本机 CDP 运行时探针全废（WebView2 157 吞调试端口），所以这里做
@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const lib = readFileSync(path.join(APP, "src-tauri/src/lib.rs"), "utf8");
 const dock = readFileSync(path.join(APP, "src/dock.js"), "utf8");
+const dockHtml = readFileSync(path.join(APP, "dock.html"), "utf8");
 const ink = readFileSync(path.join(APP, "src/ink.js"), "utf8");
 
 let pass = 0, fail = 0;
@@ -62,15 +63,21 @@ t("B4 get_launch_flags 命令已注册到 invoke_handler",
 t("B5 run() 启动时尽早解析（日志落地）", /let _ = launch_flags\(\);/.test(lib));
 t("B6 --side 与 ?side= 的区分注释在", /`--side`[\s\S]{0,120}?`\?side=left\/right`/.test(lib));
 
-console.log("== C. dock.js 改造「更多→退出」==");
+console.log("== C. dock.js --side 追加退出按钮（不改「更多」）==");
 t("C1 主动查询 get_launch_flags（不靠 emit）", /invoke\("get_launch_flags"\)/.test(dock));
-t("C2 side=true 时设 sideQuitMode",
-  /if \(!flags \|\| !flags\.side\) return;[\s\S]{0,80}?sideQuitMode = true/.test(dock));
-t("C3 more 点击在 sideQuitMode 下直接 quit_app",
-  /if \(name === "more"\) \{[\s\S]{0,180}?if \(sideQuitMode\) \{[\s\S]{0,120}?invoke\("quit_app"\)/.test(dock));
-t("C4 只换图标/文案不动 DOM 结构（复用 [data-tool=more]）",
-  /querySelector\('\[data-tool="more"\]'\)/.test(dock) && /span\.textContent = "退出"/.test(dock));
-t("C5 退出走与托盘一致的 quit_app（app.exit(0)）",
+t("C2 side=true 时给 #stack 加 side-mode 并重新贴合窗口",
+  /if \(!flags \|\| !flags\.side\) return;[\s\S]{0,120}?stack\.classList\.add\("side-mode"\)[\s\S]{0,80}?fitToContent\(0\)/.test(dock));
+t("C3 独立退出按钮 #sideQuit 点击直接 quit_app",
+  /const sideQuit = document\.getElementById\("sideQuit"\)/.test(dock)
+  && /sideQuit\.addEventListener\("click"[\s\S]{0,120}?invoke\("quit_app"\)/.test(dock));
+t("C4 「更多」不再被改造成退出（sideQuitMode 已移除，仍走 panel 开合）",
+  !/sideQuitMode/.test(dock)
+  && /if \(name === "more"\) \{[\s\S]{0,80}?panel = panel === "more" \? null : "more";/.test(dock));
+t("C5 dock.html：#sideQuit 位于「更多」之后、默认隐藏、仅 side-mode 显示",
+  dockHtml.indexOf('id="sideQuit"') > dockHtml.indexOf('data-tool="more"')
+  && /#sideQuit\s*\{\s*display:\s*none;\s*\}/.test(dockHtml)
+  && /#stack\.side-mode #sideQuit\s*\{\s*display:\s*flex;\s*\}/.test(dockHtml));
+t("C6 退出走与托盘一致的 quit_app（app.exit(0)）",
   /fn quit_app[\s\S]{0,160}?app\.exit\(0\)/.test(lib));
 
 console.log("== D. ink.js --snapshot 链路 ==");
