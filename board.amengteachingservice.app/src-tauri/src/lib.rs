@@ -982,6 +982,174 @@ fn capture_screen(app: tauri::AppHandle, exclude_ink: Option<bool>) -> Result<St
     }
 }
 
+/// 系统原生「另存为 / 打开」对话框（仅 Windows），给黑板文件（.amengbb）用。
+/// 取消返回 `Ok(None)`；保存默认落在 `<数据根>/blackboards/`，用户可改任意路径。
+#[cfg(windows)]
+fn native_file_dialog(
+    app: &tauri::AppHandle,
+    save: bool,
+    title: &str,
+    default_name: Option<&str>,
+    ext: &str,
+    filter_label: &str,
+) -> Result<Option<PathBuf>, String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, GetSaveFileNameW, OPENFILENAMEW, OFN_EXPLORER, OFN_FILEMUSTEXIST,
+        OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+    };
+
+    let owner_hwnd = app
+        .get_webview_window("ink")
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize)
+        .unwrap_or(0);
+
+    let dir = data_dir().join("blackboards");
+    let _ = std::fs::create_dir_all(&dir);
+
+    // 文件缓冲：save 填默认完整路径；open 留空，由初始目录决定位置。
+    let mut file_buf: Vec<u16> = vec![0u16; 32768];
+    if save {
+        let name = default_name
+            .map(|s| s.to_string())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("blackboard-{}.{ext}", timestamp()));
+        let base: String = PathBuf::from(&name)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| format!("blackboard.{ext}"));
+        let base: String = base
+            .chars()
+            .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+            .collect();
+        let mut base = base.trim().to_string();
+        if base.is_empty() {
+            base = format!("blackboard.{ext}");
+        }
+        if !base.to_lowercase().ends_with(&format!(".{ext}")) {
+            base.push_str(&format!(".{ext}"));
+        }
+        let full = dir.join(base);
+        let wide: Vec<u16> = full.to_string_lossy().encode_utf16().collect();
+        for (i, c) in wide.iter().enumerate() {
+            if i + 1 >= file_buf.len() {
+                break;
+            }
+            file_buf[i] = *c;
+        }
+    }
+
+    // 过滤器：`标签 (*.ext)\0*.ext\0所有文件 (*.*)\0*.*\0\0`
+    let filter: Vec<u16> =
+        format!("{filter_label} (*.{ext})\0*.{ext}\0所有文件 (*.*)\0*.*\0\0")
+            .encode_utf16()
+            .collect();
+    let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let ext_wide: Vec<u16> = ext.encode_utf16().chain(std::iter::once(0)).collect();
+    let dir_wide: Vec<u16> = dir
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if save {
+        flags |= OFN_OVERWRITEPROMPT;
+    } else {
+        flags |= OFN_FILEMUSTEXIST;
+    }
+
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: HWND(owner_hwnd as *mut core::ffi::c_void),
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+        nMaxFile: file_buf.len() as u32,
+        lpstrInitialDir: if save { PCWSTR::null() } else { PCWSTR(dir_wide.as_ptr()) },
+        lpstrTitle: PCWSTR(title_wide.as_ptr()),
+        Flags: flags,
+        lpstrDefExt: PCWSTR(ext_wide.as_ptr()),
+        ..Default::default()
+    };
+    let ok = unsafe {
+        if save {
+            GetSaveFileNameW(&mut ofn)
+        } else {
+            GetOpenFileNameW(&mut ofn)
+        }
+    };
+    if !ok.as_bool() {
+        return Ok(None);
+    }
+    let len = file_buf.iter().position(|&c| c == 0).unwrap_or(0);
+    if len == 0 {
+        return Ok(None);
+    }
+    Ok(Some(PathBuf::from(String::from_utf16_lossy(&file_buf[..len]))))
+}
+
+/// 保存黑板文件：前端给完整 JSON，这里弹系统另存为对话框并写盘。
+/// 取消返回 `Ok(None)`（前端静默）；成功返回最终路径。
+#[tauri::command]
+fn save_blackboard_file(
+    app: tauri::AppHandle,
+    data: String,
+    default_name: Option<String>,
+) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let Some(path) = native_file_dialog(
+            &app,
+            true,
+            "保存黑板文件",
+            default_name.as_deref(),
+            "amengbb",
+            "黑板文件",
+        )?
+        else {
+            return Ok(None);
+        };
+        std::fs::write(&path, data.as_bytes()).map_err(|e| format!("写入失败：{e}"))?;
+        log::info!("[黑板文件] 已保存 {}", path.display());
+        Ok(Some(path.to_string_lossy().to_string()))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, data, default_name);
+        Err("该命令仅支持 Windows".to_string())
+    }
+}
+
+/// 打开黑板文件：弹系统打开对话框读回 JSON 文本；取消返回 `Ok(None)`。
+/// 这里只做最小结构校验（format 字段），逐页笔迹校验交给前端 validateStrokes。
+#[tauri::command]
+fn open_blackboard_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let Some(path) =
+            native_file_dialog(&app, false, "打开黑板文件", None, "amengbb", "黑板文件")?
+        else {
+            return Ok(None);
+        };
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("读取失败：{e}"))?;
+        let v: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("不是合法 JSON：{e}"))?;
+        if v.get("format").and_then(|f| f.as_str()) != Some("amengboard.blackboard") {
+            return Err("不是 AmengBoard 黑板文件".to_string());
+        }
+        log::info!("[黑板文件] 已打开 {}", path.display());
+        Ok(Some(text))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("该命令仅支持 Windows".to_string())
+    }
+}
+
 /// 把前端合成好的截图（base64 PNG）写入 `snapshots/`。
 ///
 /// 🔴 同 `save_draft`：秒级时间戳会**覆盖**同秒内的前一张截图 ⇒
@@ -4997,6 +5165,8 @@ pub fn run() {
             probe_windows,
             capture_screen,
             save_screenshot,
+            save_blackboard_file,
+            open_blackboard_file,
             save_draft,
             load_draft,
             list_drafts,

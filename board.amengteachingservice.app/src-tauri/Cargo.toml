@@ -78,4 +78,6 @@ windows = { version = "0.61.3", features = [
   # Threading = OpenProcess / QueryFullProcessImageNameW：取前台窗口所属进程名，
   # 用来判断它是不是 PowerPoint / WPS 的放映窗口。
   "Win32_System_Threading",
+  # 黑板文件（.amengbb）的系统另存为 / 打开对话框（GetSaveFileNameW / GetOpenFileNameW）
+  "Win32_UI_Controls_Dialogs",
 ] }

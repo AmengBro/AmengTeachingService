@@ -75,16 +75,19 @@ t("C3  「更多」按钮：真贴边（wrapper left:0 bottom:0）+ 强调色实
 t("C4  「更多」按钮内容是汉堡图标（三横线 path）+ 文案「更多」",
   /id="bbMoreBtn"[\s\S]{0,400}?<path d="M4 6h16M4 12h16M4 18h16"\/>[\s\S]{0,80}?<span>更多<\/span>/.test(html));
 t("C5  Flyout 向上弹（bottom: calc(100% + 8px)）+ z=9 + .on 才 flex",
-  /#bbMoreMenu \{[\s\S]{0,200}?bottom: calc\(100% \+ 8px\);[\s\S]{0,420}?z-index: 9;/.test(html)
+  /#bbMoreMenu \{[\s\S]{0,200}?bottom: calc\(100% \+ 8px\);[\s\S]{0,640}?max-height: calc\(100vh - 16px\);[\s\S]{0,360}?z-index: 9;/.test(html)
   && /#bbMoreMenu\.on \{ display: flex; \}/.test(html));
-t("C6  菜单条目 7 项齐全（保存笔迹/仅笔迹/截图保存/添加新截图/作为截图插入/退出/黑板设置）",
-  (html.match(/class="bbMenuItem/g) || []).length === 7
+t("C6  菜单条目 9 项齐全（保存 + 三项保存方式 + 打开黑板文件 + 添加新截图 + 作为截图插入 + 退出 + 黑板设置）",
+  (html.match(/class="bbMenuItem/g) || []).length === 9
   && /id="bbSave" class="bbMenuItem"/.test(html)
   && /data-save="ink-only"/.test(html) && /data-save="screenshot"/.test(html)
+  && /data-save="bbfile"/.test(html)
+  && /id="bbOpenFile" class="bbMenuItem"/.test(html)
   && /id="bbAddShot" class="bbMenuItem"/.test(html)
   && /id="bbInsertStage" class="bbMenuItem"/.test(html)
   && /id="bbExit" class="bbMenuItem"/.test(html)
-  && /id="bbSettings" class="bbMenuItem"/.test(html));
+  && /id="bbSettings" class="bbMenuItem"/.test(html)
+  && /id="bbGestureSwitch" class="bbSwitch"/.test(html));
 t("C7  设置抽屉改锚「更多」上方（left:0 + bottom: calc(100% + 8px)）",
   /#bbPanel \{[\s\S]{0,120}?left: 0;[\s\S]{0,80}?bottom: calc\(100% \+ 8px\);/.test(html)
   && !/#bbPanel \{[\s\S]{0,120}?right: 0;/.test(html));
@@ -110,10 +113,10 @@ t("D3  close/toggleBbMoreMenu 定义齐全",
   /function closeBbMoreMenu\(\)[\s\S]{0,200}?bbMoreMenu\.classList\.remove\("on"\);[\s\S]{0,140}?aria-expanded", "false"/.test(js)
   && /function toggleBbMoreMenu\(\)[\s\S]{0,240}?if \(on\) closeBbPanel\(\);/.test(js));
 t("D4  点击「更多」→ toggleBbMoreMenu", /bbMoreBtn\.addEventListener\("click"[\s\S]{0,160}?toggleBbMoreMenu\(\);/.test(js));
-t("D5  菜单委托：保存主项 / 仅笔迹 / 截图保存 / 添加截图 / 黑板设置 / 退出（12-18 有内容先弹确认）",
-  /case "bbSave": closeBbMoreMenu\(\); saveBlackboard\(true\); break;/.test(js)
-  && /btn\.dataset\.save === "ink-only"\) \{ closeBbMoreMenu\(\); saveBlackboard\(false\); return; \}/.test(js)
-  && /btn\.dataset\.save === "screenshot"\) \{ closeBbMoreMenu\(\); saveBlackboardScreenshot\(\); return; \}/.test(js)
+t("D5  菜单委托：保存展开三项 / requestBbSave / 打开黑板文件 / 添加截图 / 黑板设置 / 退出（12-18 有内容先弹确认）",
+  /if \(btn\.id === "bbSave"\) \{[\s\S]{0,180}?setBbSaveSub\(!bbSaveSub\.classList\.contains\("on"\)\)/.test(js)
+  && /if \(btn\.dataset\.save\) \{\s*requestBbSave\(btn\.dataset\.save\);\s*return;\s*\}/.test(js)
+  && /case "bbOpenFile": closeBbMoreMenu\(\); openBlackboardFile\(\); break;/.test(js)
   && /case "bbAddShot": closeBbMoreMenu\(\); beginCapture\("shot"\); break;/.test(js)
   && /case "bbSettings": closeBbMoreMenu\(\); toggleBbPanel\(\); break;/.test(js)
   && /case "bbExit":[\s\S]{0,700}?blackboardHasChanges\(\)[\s\S]{0,200}?showBbExitTip\(\)/.test(js));

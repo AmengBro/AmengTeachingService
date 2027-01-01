@@ -146,12 +146,13 @@ t("C4  #bbMoreBtn 的 aria-haspopup / aria-controls / aria-expanded 指向菜单
   hasHtml(/id="bbMoreBtn"[^>]*aria-haspopup="menu"[^>]*aria-controls="bbMoreMenu"[^>]*aria-expanded="false"/));
 t("C5  保存方式两项在菜单里（data-save）",
   hasHtml(/data-save="ink-only"/) && hasHtml(/data-save="screenshot"/));
-t("C6  菜单文案与用户口径一致",
-  hasHtml(/保存笔迹\(不包含图片\)/) && hasHtml(/>截图保存</));
+t("C6  保存菜单文案与用户口径一致（保存 > 三项）",
+  hasHtml(/<span>保存<\/span>/) && hasHtml(/>仅保存笔迹</) && hasHtml(/>保存截图</)
+  && hasHtml(/>保存为黑板文件</) && hasHtml(/>打开黑板文件</));
 t("C7  12-18「更多」真贴边：wrapper left:0 bottom:0（无外边距）",
   hasHtml(/#bbMoreWrap\s*\{[\s\S]{0,160}?left: 0;[\s\S]{0,80}?bottom: 0;/));
 t("C8  flyout 菜单向上弹、z=9（不压工具栏也不被入口盖住）",
-  hasHtml(/#bbMoreMenu\s*\{[\s\S]{0,260}?bottom: calc\(100% \+ 8px\);[\s\S]{0,420}?z-index: 9;/));
+  hasHtml(/#bbMoreMenu\s*\{[\s\S]{0,260}?bottom: calc\(100% \+ 8px\);[\s\S]{0,640}?max-height: calc\(100vh - 16px\);[\s\S]{0,200}?overflow-y: auto;[\s\S]{0,300}?z-index: 9;/));
 t("C9  折叠后不再有 .bbTbBtn.bbBarBtn 胶囊；菜单条目改用 .bbMenuItem（≥7 项）",
   !/class="bbTbBtn bbBarBtn"/.test(html) && (html.match(/class="bbMenuItem/g) || []).length >= 7);
 t("C10 菜单条目 / 更多按钮全是内联 SVG 图标，不用 emoji",
@@ -168,25 +169,30 @@ t("C14 open_ai_window / quit_app 在 Rust 侧仍注册",
   /fn open_ai_window\(/.test(rust) && /fn quit_app\(/.test(rust));
 t("C15 【添加新截图】接已有「框选→插入」链路（菜单委托）",
   /case "bbAddShot": closeBbMoreMenu\(\); beginCapture\("shot"\); break;/.test(js));
-t("C16 【保存笔迹】主项＝合成含图片",
-  /case "bbSave": closeBbMoreMenu\(\); saveBlackboard\(true\); break;/.test(js));
-t("C17 保存方式 → 不含图片 / 截图保存 分别接线",
-  /dataset\.save === "ink-only"[\s\S]{0,120}?saveBlackboard\(false\)/.test(js)
-  && /dataset\.save === "screenshot"[\s\S]{0,120}?saveBlackboardScreenshot\(\)/.test(js));
+t("C16 【保存】主项点击展开子菜单三项（不关菜单）",
+  /if \(btn\.id === "bbSave"\) \{[\s\S]{0,160}?setBbSaveSub\(!bbSaveSub\.classList\.contains\("on"\)\);[\s\S]{0,60}?return;/.test(js)
+  && /function setBbSaveSub\(on\)[\s\S]{0,220}?aria-expanded/.test(js));
+t("C17 三项保存方式 → 统一 requestBbSave（仅笔迹 / 截图 / 黑板文件）",
+  /if \(btn\.dataset\.save\) \{\s*requestBbSave\(btn\.dataset\.save\);\s*return;\s*\}/.test(js)
+  && /function runBbSaveAction\(action, indices\) \{[\s\S]{0,320}?ink-only[\s\S]{0,90}?screenshot[\s\S]{0,90}?bbfile/.test(js));
 t("C18 【黑板设置】菜单项展开卡片抽屉（不再跳独立设置窗口）",
   /case "bbSettings": closeBbMoreMenu\(\); toggleBbPanel\(\); break;/.test(js)
   && /function toggleBbPanel[\s\S]{0,320}?closeBbMoreMenu\(\)/.test(js)
   && !/open_settings_window/.test(js));
-t("C19 compositeBlackboard 支持 withImages 开关",
-  has(/function compositeBlackboard\(withImages = true\)/)
-  && /function compositeBlackboard[\s\S]{0,500}?if \(withImages\)[\s\S]{0,200}?for \(const it of bbImages\)/.test(js));
-t("C20 截图保存：抓屏前藏底栏/浮条/手柄",
-  /function saveBlackboardScreenshot[\s\S]{0,1600}?setBbBarVisible\(false\)[\s\S]{0,220}?bbToolbar\.classList\.remove\("on"\)[\s\S]{0,160}?bbHandles\.classList\.remove\("on"\)/.test(js));
-t("C21 截图保存：finally 一定恢复底栏与浮条",
-  /function saveBlackboardScreenshot[\s\S]{0,2400}?finally\s*\{[\s\S]{0,200}?setBbBarVisible\(true\)[\s\S]{0,120}?renderBbHandles\(\)/.test(js));
-t("C22 截图保存直接落电脑屏帧，不叠 canvas",
-  /const url = await invoke\("capture_screen", \{ excludeInk: true \}\);\s*const path = await invoke\("save_screenshot", \{ data: url\.split\(","\)\[1\] \}\)/.test(js)
-  && !/function saveBlackboardScreenshot[\s\S]{0,2400}?compositeScreenshot/.test(js));
+t("C19 compositeBlackboardPage 支持 withImages 开关（按指定页合成）",
+  has(/function compositeBlackboardPage\(page, withImages = true\)/)
+  && /function compositeBlackboardPage[\s\S]{0,600}?if \(!withImages\) return;[\s\S]{0,200}?for \(const it of pg\.bbImages/.test(js));
+t("C20 保存前按页选择：多页（>1）弹页面多选，单页直接保存",
+  /function requestBbSave\(action\) \{[\s\S]{0,420}?if \(bbPages\.length <= 1\) \{\s*runBbSaveAction\(action, \[0\]\);\s*return;\s*\}[\s\S]{0,80}?openBbPagePicker\(action\);/.test(js));
+t("C21 页面选择支持多选 + 全选（全选 indeterminate / 无选中禁用保存）",
+  /bbPagePickSelected = new Set\(bbPages\.map\(\(_, i\) => i\)\)/.test(js)
+  && /bbPagePickAll\.indeterminate = sel > 0 && sel < total;/.test(js)
+  && /bbPagePickOk\.disabled = sel === 0;/.test(js)
+  && /bbPagePickAll\.addEventListener\("change"[\s\S]{0,220}?bbPagePickSelected = new Set\(\);/.test(js)
+  && /bbPagePickList\.addEventListener\("change"[\s\S]{0,260}?bbPagePickSelected\.add\(idx\)[\s\S]{0,80}?bbPagePickSelected\.delete\(idx\)/.test(js));
+t("C22 保存截图/仅笔迹按所选页逐页合成落盘（不切当前页、不改全局视口）",
+  /async function saveBlackboardPages\(indices, withImages\) \{[\s\S]{0,340}?saveCurrentBbPage\(\);[\s\S]{0,640}?compositeBlackboardPage\(page, withImages\)[\s\S]{0,300}?invoke\("save_screenshot"/.test(js)
+  && /showToast\(`已保存 \$\{ok\} 页`\)/.test(js));
 t("C23 框选抓帧前藏底栏、finishCapture 还原（按钮不入镜）",
   /function beginCapture[\s\S]{0,2000}?if \(blackboard\) setBbBarVisible\(false\)/.test(js)
   && /function finishCapture[\s\S]{0,800}?if \(blackboard\) setBbBarVisible\(true\)/.test(js));
@@ -248,9 +254,11 @@ t("F4  两张可折叠卡片（黑板设置 / 展台设置）",
   && /\.bbCard\.collapsed \.bbCardBody \{ display: none; \}/.test(html));
 t("F5  背景色两个色块（灰绿 / 黑）",
   hasHtml(/data-bg="#35544A"/) && hasHtml(/data-bg="#1A1A1A"/));
-t("F6  多指手势两档（多人书写 off / 操作黑板 on，底层仍 borderless 键）",
-  hasHtml(/data-toggle="borderless"/) && hasHtml(/data-val="off"[^>]*>多人书写</)
-  && hasHtml(/data-val="on"[^>]*>操作黑板</) && hasHtml(/bbRowLabel">多指手势</));
+t("F6  多指手势开关外移到更多菜单（TorF 胶囊 + 状态文字，底层仍 borderless 键）",
+  hasHtml(/id="bbGestureSwitch"[^>]*role="switch"/) && hasHtml(/id="bbGestureState">多人书写</)
+  && /bbGestureSwitch\.classList\.toggle\("on", next\)/.test(js)
+  && /bbGestureState\.textContent = next \? "操作黑板" : "多人书写"/.test(js)
+  && !/data-toggle="borderless"/.test(html));
 t("F7  展台设置：摄像头下拉 / 左右旋转 / 手动对焦 / 冻结开关",
   hasHtml(/<select id="bbStageCam"/) && hasHtml(/data-stage="rotL"/)
   && hasHtml(/data-stage="rotR"/) && hasHtml(/data-stage="focus"/)
@@ -359,18 +367,18 @@ t("G15 关闭开关 bakePan 烘回屏幕系 + pan/scale 归零（12-14 抓手已
 t("G16 进 / 出黑板都把 pan/scale 归零（不跨会话保留）",
   /async function enterBlackboard\(\)[\s\S]{0,700}?setView\(0, 0, 1\);/.test(js)
   && /async function exitBlackboard\(\)[\s\S]{0,1800}?setView\(0, 0, 1\);/.test(js));
-t("G17 主按钮按全部内容包围盒合成：重放世界坐标笔迹到透明离屏画布（不挖底色）",
-  /const bounds = contentBounds\(withImages\)/.test(js)
-  && /function contentBounds\(withImages\)[\s\S]{0,900}?if \(!panEnabled\(\)\) return null;/.test(js)
-  && /const layer = document\.createElement\("canvas"\)/.test(js)
-  && /for \(const s of strokes\) paintStroke\(s, lctx\);/.test(js)
-  && /tctx\.drawImage\(layer, 0, 0\);/.test(js));
-t("G18 包围盒超上限等比缩小、非无边 / 无内容仍按视口合成（旧行为不回归）",
+t("G17 按页内容包围盒合成：重放世界坐标笔迹到透明离屏画布（不挖底色）",
+  /const bounds = pageContentBounds\(pg, withImages\)/.test(js)
+  && /function pageContentBounds\(page, withImages\)[\s\S]{0,220}?if \(!panEnabled\(\)\) return null;/.test(js)
+  && /const paintLayer = \(w, h, ox, oy\) => \{/.test(js)
+  && /for \(const s of pg\.strokes \|\| \[\]\) paintStroke\(s, lctx\);/.test(js)
+  && /tctx\.drawImage\(paintLayer\(tmp\.width, tmp\.height, ox, oy\), 0, 0\);/.test(js));
+t("G18 包围盒超上限等比缩小、非无边按视口合成（重放笔迹 + 贴图，旧行为不回归）",
   /BB_SAVE_MAX \/ tmp\.width/.test(js)
-  && /if \(!bounds\) \{[\s\S]{0,700}?tctx\.drawImage\(canvas, 0, 0\);/.test(js));
-t("G19 「截图保存」仍按电脑屏幕视口，不受平移影响",
-  /async function saveBlackboardScreenshot\(\)[\s\S]{0,1400}?invoke\("capture_screen", \{ excludeInk: true \}\)/.test(js)
-  && !/function saveBlackboardScreenshot[\s\S]{0,1400}?compositeBlackboard/.test(js));
+  && /if \(!bounds\) \{[\s\S]{0,700}?tctx\.drawImage\(paintLayer\(tmp\.width, tmp\.height, 0, 0\), 0, 0\);/.test(js));
+t("G19 「保存截图」按所选页合成（含贴图），不再抓电脑屏幕",
+  /action === "screenshot"\) return saveBlackboardPages\(indices, true\)/.test(js)
+  && !/function saveBlackboardScreenshot\(\)/.test(js));
 t("G20 草稿 __view 带 pan+scale 快照（仍是纯数组、Rust 零改动），旧草稿按 pan=0/scale=1 兼容",
   /__view: \{ panX, panY, scale: viewScale \}/.test(js)
   && /view && typeof view\.scale === "number" \? view\.scale : 1/.test(js));
@@ -378,10 +386,11 @@ t("G21 底色铺视口不随内容走；缩放走 setTransform 而非 ctx.scale�
   !/#bbBg\s*\{[\s\S]{0,240}?transform/.test(html)
   && !/ctx\.scale\(/.test(js)
   && !/BB_CANVAS_MAX/.test(js));
-t("G22 仍不接摄像头；三项保存语义原样（折叠进菜单后由委托分发）",
+t("G22 仍不接摄像头；三项保存语义（仅笔迹/截图/黑板文件）各自接线",
   !/getUserMedia|enumerateDevices|<video/.test(js)
-  && /btn\.dataset\.save === "ink-only"\) \{ closeBbMoreMenu\(\); saveBlackboard\(false\); return; \}/.test(js)
-  && /btn\.dataset\.save === "screenshot"\) \{ closeBbMoreMenu\(\); saveBlackboardScreenshot\(\); return; \}/.test(js));
+  && /action === "ink-only"\) return saveBlackboardPages\(indices, false\)/.test(js)
+  && /action === "screenshot"\) return saveBlackboardPages\(indices, true\)/.test(js)
+  && /action === "bbfile"\) return saveBlackboardFile\(indices\)/.test(js));
 
 console.log("== H. 11-23 bugfix：大橡皮恢复 + 两指捏合缩放 ==");
 t("H1  🔴 大橡皮根因：多指落下**先判手掌**，命中即进 enterPalmEraser 且不进平移",
@@ -409,7 +418,7 @@ t("H7  落笔宽度除 scale（缩放后视觉粗细与设定值/橡皮指示器
 t("H8  syncBbWorld 存世界固有尺寸 iw/ih，保存包围盒用 iw/ih 不用 offsetWidth（12-18 起按所属页视口、离屏退回 style 宽高）",
   /const w = item\.el\.offsetWidth \|\| parseFloat\(item\.el\.style\.width\) \|\| 0;/.test(js)
   && /item\.iw = w \/ sc;/.test(js)
-  && (js.match(/it\.iw \|\| it\.el\.offsetWidth/g) || []).length >= 2);
+  && (js.match(/it\.iw \|\|/g) || []).length >= 2);
 t("H9  bakePan 把 pan+scale 一起烘回屏幕系（关无边逐像素回退）",
   /x: \(p\.x - panX\) \* viewScale/.test(js)
   && /it\.iw = \(it\.iw \|\| it\.el\.offsetWidth \|\| 0\) \* viewScale/.test(js));
@@ -427,6 +436,37 @@ t("I2  诊断日志报真实判据（标定行 + 面积提示分支都用 judgeM
 t("I3  作用域仅限黑板：全局 palmDetectMode / 设置页 contacts 未被偷改",
   !/function setBorderlessBlackboard[\s\S]{0,600}?palmDetectMode\s*=/.test(js)
   && /if \(s\.eraserDetect === "contacts" \|\| s\.eraserDetect === "area" \|\| s\.eraserDetect === "both"\)/.test(js));
+
+console.log("== K. 12-31 保存三件套 / 页面选择 / 黑板文件 / 多指手势外移 ==");
+{
+  const cargo = fs.readFileSync(path.join(APP, "src-tauri/Cargo.toml"), "utf8");
+  t("K1  保存主项点击展开子菜单（aria-expanded 同步），关闭菜单时收起",
+    /<div id="bbSaveSub" role="menu" aria-label="保存方式">[\s\S]{0,420}?data-save="ink-only">仅保存笔迹<[\s\S]{0,160}?data-save="screenshot">保存截图<[\s\S]{0,160}?data-save="bbfile">保存为黑板文件</.test(html)
+    && /function setBbSaveSub\(on\)[\s\S]{0,220}?bbSaveSub\.classList\.toggle\("on", !!on\)[\s\S]{0,160}?aria-expanded/.test(js)
+    && /function closeBbMoreMenu\(\)[\s\S]{0,160}?setBbSaveSub\(false\)/.test(js));
+  t("K2  多指手势开关在更多菜单里：TorF 胶囊 + 状态文字，设置抽屉已无该行",
+    /class="bbMoreSwitchRow"[\s\S]{0,260}?bbGestureState">多人书写<[\s\S]{0,180}?id="bbGestureSwitch" class="bbSwitch" type="button" role="switch"/.test(html)
+    && /if \(btn\.id === "bbGestureSwitch"\) \{[\s\S]{0,80}?setBorderlessBlackboard\(!borderlessBlackboard\);/.test(js)
+    && !/data-toggle="borderless"/.test(html));
+  t("K3  页面选择弹窗：多选列表 + 全选 + 取消/保存；外部点击 / Esc 关闭",
+    /<div id="bbPagePick" role="dialog" aria-modal="true"[\s\S]{0,600}?id="bbPagePickAll"[\s\S]{0,300}?id="bbPagePickList"[\s\S]{0,300}?id="bbPagePickCancel"[\s\S]{0,160}?id="bbPagePickOk"/.test(html)
+    && /bbPagePick\.addEventListener\("click", \(e\) => \{\s*if \(e\.target === bbPagePick\) closeBbPagePicker\(\);/.test(js)
+    && /if \(bbPagePick && bbPagePick\.classList\.contains\("on"\)\) \{[\s\S]{0,100}?if \(e\.key === "Escape"\) closeBbPagePicker\(\)/.test(js));
+  t("K4  保存为黑板文件：载荷自包含（format/pages/strokes/images/view/bg/borderless）+ 另存为对话框命令",
+    /format: "amengboard\.blackboard",[\s\S]{0,160}?version: 1,[\s\S]{0,200}?bg: bbBgColor,[\s\S]{0,120}?borderless: borderlessBlackboard,[\s\S]{0,160}?pages: indices\.filter/.test(js)
+    && /invoke\("save_blackboard_file", \{\s*data: JSON\.stringify\(payload\),\s*defaultName: bbFileDefaultName\(\),/.test(js)
+    && /fn save_blackboard_file\(/.test(rust) && /GetSaveFileNameW/.test(rust)
+    && /Win32_UI_Controls_Dialogs/.test(cargo)
+    && /save_blackboard_file,\s*open_blackboard_file,/.test(rust));
+  t("K5  打开黑板文件：格式校验 + validateStrokes 全页校验 + 整份替换（先收敛多指手势再挂新页）",
+    /function parseBbFile\(text\)[\s\S]{0,420}?obj\.format !== "amengboard\.blackboard"[\s\S]{0,600}?validateStrokes\(strokes\)/.test(js)
+    && /function applyBbFile\(data\)[\s\S]{0,1200}?setBorderlessBlackboard\(data\.borderless, false\)[\s\S]{0,900}?bbPages = pages;/.test(js)
+    && /invoke\("open_blackboard_file"\)/.test(js)
+    && /fn open_blackboard_file\(/.test(rust) && /GetOpenFileNameW/.test(rust));
+  t("K6  黑板文件不写隐藏格式：扩展名 .amengbb + 默认目录 <数据根>/blackboards",
+    /"amengbb"/.test(rust) && /join\("blackboards"\)/.test(rust)
+    && /\.amengbb/.test(js));
+}
 
 console.log("== D. 语法 ==");
 let syntaxOk = true, syntaxErr = "";

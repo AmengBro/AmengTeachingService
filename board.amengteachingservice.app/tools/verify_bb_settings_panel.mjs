@@ -107,14 +107,16 @@ const EXPR = `(async () => {
     swatchOn: panel.querySelector('.bbSwatch[data-bg="#1A1A1A"]').classList.contains('on'),
   };
 
-  panel.querySelector('[data-toggle="borderless"] button[data-val="on"]').click();
+  // 12-31 起多指手势开关外移到「更多」菜单（TorF 胶囊），不再在设置抽屉里。
+  const gestSw = $('bbGestureSwitch');
+  gestSw.click();
   await new Promise(r => setTimeout(r, 320));
   const s2 = await readSettings();
   out.borderless = {
     saved: s2.borderlessBlackboard,
-    btnOn: panel.querySelector('[data-toggle="borderless"] button[data-val="on"]').classList.contains('on'),
+    btnOn: gestSw.classList.contains('on'),
   };
-  panel.querySelector('[data-toggle="borderless"] button[data-val="off"]').click();
+  gestSw.click();
   await new Promise(r => setTimeout(r, 320));
 
   // 展台插入：本轮后端未接入 ⇒ 只 toast，不产生贴图、不框选
@@ -138,6 +140,28 @@ const EXPR = `(async () => {
   settingsBtn.click();
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   out.esc = panel.classList.contains('on');
+
+  // 12-31 更多菜单：点「保存」展开三项子菜单 / 再点收起；菜单里的多指手势开关可切换
+  moreBtn.click();
+  await new Promise(r => setTimeout(r, 60));
+  const menuOpen = moreMenu.classList.contains('on');
+  $('bbSave').click();
+  await new Promise(r => setTimeout(r, 60));
+  const subOpen = $('bbSaveSub').classList.contains('on')
+    && $('bbSave').getAttribute('aria-expanded') === 'true';
+  gestSw.click();
+  await new Promise(r => setTimeout(r, 320));
+  const gestureAfter = {
+    on: gestSw.classList.contains('on'),
+    state: $('bbGestureState').textContent,
+    menuStill: moreMenu.classList.contains('on'),
+  };
+  gestSw.click();
+  await new Promise(r => setTimeout(r, 320));
+  $('bbSave').click();
+  await new Promise(r => setTimeout(r, 60));
+  const subClosed = !$('bbSaveSub').classList.contains('on');
+  out.menu = { menuOpen, subOpen, subClosed, gestureAfter };
 
   // 还原设置 + 模式，避免把探针状态留给用户配置
   await invoke('save_settings', { json: JSON.stringify({ bbBgColor: origBg, borderlessBlackboard: origBorderless }) });
@@ -248,7 +272,7 @@ try {
   t("T7  背景色改黑：#bbBg 生效 + 存进 settings.json",
     /26,\s*26,\s*26/.test(d.color.bg) && d.color.saved === "#1A1A1A" && d.color.swatchOn === true,
     JSON.stringify(d.color));
-  t("T8  「无边黑板」开启写进 settings.json（本轮只存状态）",
+  t("T8  多指手势开关（更多菜单内）切换写进 settings.json",
     d.borderless.saved === true && d.borderless.btnOn === true, JSON.stringify(d.borderless));
   t("T9  「作为截图插入」后端未接入：只 toast、不产生贴图",
     d.insert.toastShown === true && /展台后端未接入/.test(d.insert.toast)
@@ -259,6 +283,14 @@ try {
   t("T12 探针把两个设置项写回原值",
     d.restored.savedBg === d.restored.origBg && d.restored.savedBorderless === d.restored.origBorderless,
     JSON.stringify(d.restored));
+  t("T13 更多菜单「保存」展开三项子菜单，再点收起（aria-expanded 同步）",
+    d.menu.menuOpen === true && d.menu.subOpen === true && d.menu.subClosed === true,
+    JSON.stringify(d.menu));
+  t("T14 更多菜单里多指手势开关可切换：状态文字同步、菜单保持打开",
+    d.menu.gestureAfter.on === !d.restored.origBorderless
+    && d.menu.gestureAfter.state === (d.menu.gestureAfter.on ? "操作黑板" : "多人书写")
+    && d.menu.gestureAfter.menuStill === true,
+    JSON.stringify(d.menu.gestureAfter));
 
   console.log("  INFO 初始态 =", JSON.stringify(d.initial));
   console.log(`RESULT pass=${pass} fail=${fail}`);

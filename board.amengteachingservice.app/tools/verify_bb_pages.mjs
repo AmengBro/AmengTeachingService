@@ -106,8 +106,9 @@ console.log("== C. 黑板分页状态机（src/ink.js） ==");
     && !/bbPagerWrap\.classList\.add\("on"\)/.test(js)
     && /if \(blackboard\) setBbBarVisible\(true\);/.test(js)
     && /if \(blackboard\) setBbBarVisible\(false\);/.test(js));
-  t("C10 抓屏保存（截图保存）期间两条底栏一起隐藏/还原",
-    /async function saveBlackboardScreenshot\(\) \{[\s\S]{0,300}?setBbBarVisible\(false\);[\s\S]{0,900}?setBbBarVisible\(true\);/.test(js));
+  t("C10 保存按指定页合成（每页独立笔迹/贴图），不切当前页",
+    /function compositeBlackboardPage\(page, withImages = true\)/.test(js)
+    && /saveBlackboardPages\(indices, withImages\) \{[\s\S]{0,200}?saveCurrentBbPage\(\);[\s\S]{0,500}?compositeBlackboardPage\(page, withImages\)/.test(js));
 }
 
 console.log("== D. 分页控件接线 ==");

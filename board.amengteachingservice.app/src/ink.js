@@ -93,6 +93,14 @@ const bbPanel = document.getElementById("bbPanel");
 const bbSettings = document.getElementById("bbSettings");
 const bbInsertStage = document.getElementById("bbInsertStage");
 const bbStageCam = document.getElementById("bbStageCam");
+const bbSaveSub = document.getElementById("bbSaveSub");
+const bbGestureSwitch = document.getElementById("bbGestureSwitch");
+const bbGestureState = document.getElementById("bbGestureState");
+const bbPagePick = document.getElementById("bbPagePick");
+const bbPagePickList = document.getElementById("bbPagePickList");
+const bbPagePickAll = document.getElementById("bbPagePickAll");
+const bbPagePickOk = document.getElementById("bbPagePickOk");
+const bbPagePickCancel = document.getElementById("bbPagePickCancel");
 /** 黑板底色默认值；当前值 bbBgColor 是唯一来源（屏幕 + 合成落盘同源）。 */
 const BB_BG_DEFAULT = "#35544A";
 let bbBgColor = BB_BG_DEFAULT;
@@ -384,10 +392,15 @@ function strokeVisible(s) {
 }
 
 /** 全部内容的世界坐标包围盒；没有内容 / 没开无边时返回 null（沿用旧视口合成）。 */
-function contentBounds(withImages) {
+/**
+ * 指定页全部内容的世界坐标包围盒；没有内容 / 当前不是无边模式时返回 null
+ * （沿用视口合成）。12-31 起按页计算：多页保存要能合成任意一页。
+ * 页对象形如 { strokes, bbImages, view }。
+ */
+function pageContentBounds(page, withImages) {
   if (!panEnabled()) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const s of strokes) {
+  for (const s of (page && page.strokes) || []) {
     const b = strokeBBox(s);
     if (b.minX < minX) minX = b.minX;
     if (b.minY < minY) minY = b.minY;
@@ -395,9 +408,9 @@ function contentBounds(withImages) {
     if (b.maxY > maxY) maxY = b.maxY;
   }
   if (withImages) {
-    for (const it of bbImages) {
+    for (const it of (page && page.bbImages) || []) {
       // 固有尺寸存的是世界单位（it.iw/ih），不是随缩放浮动的 DOM offsetWidth。
-      const w = it.iw || it.el.offsetWidth, h = it.ih || it.el.offsetHeight;
+      const w = it.iw || (it.el ? it.el.offsetWidth : 0), h = it.ih || (it.el ? it.el.offsetHeight : 0);
       if (w < 1 || h < 1) continue;
       const x = it.wx || 0, y = it.wy || 0;
       if (x < minX) minX = x;
@@ -2574,6 +2587,10 @@ window.addEventListener("keydown", (e) => {
     clearInkSelection();
     return;
   }
+  if (bbPagePick && bbPagePick.classList.contains("on")) {
+    if (e.key === "Escape") closeBbPagePicker();
+    return;
+  }
   if (captureMode && e.key === "Escape") cancelCapture();
   else if (e.key === "Escape") closeBbMoreMenu();
   if (e.key === "Escape" && !captureMode) closeBbPanel();
@@ -2704,11 +2721,12 @@ function setBorderlessBlackboard(on, persist = true) {
   }
   borderlessBlackboard = next;
   document.body.dataset.borderless = next ? "on" : "off";
-  bbPanel.querySelectorAll('[data-toggle="borderless"] button[data-val]').forEach((b) => {
-    const active = (b.dataset.val === "on") === borderlessBlackboard;
-    b.classList.toggle("on", active);
-    b.setAttribute("aria-pressed", String(active));
-  });
+  // 12-31：开关从黑板设置外移到「更多」菜单（TorF 胶囊，保留原持久化键）。
+  if (bbGestureSwitch) {
+    bbGestureSwitch.classList.toggle("on", next);
+    bbGestureSwitch.setAttribute("aria-checked", String(next));
+  }
+  if (bbGestureState) bbGestureState.textContent = next ? "操作黑板" : "多人书写";
   if (persist) persistBbPatch({ borderlessBlackboard });
 }
 
@@ -2771,15 +2789,23 @@ function blackboardHasChanges() {
 
 /** 12-18 折叠后的「更多」flyout 菜单（含原来的 保存/添加截图/退出/黑板设置）。
  *  与设置抽屉互斥（同为 z=9），与 ^ 菜单的旧逻辑合流到这里。 */
+/** 展开 / 收起保存子菜单（仅保存笔迹 / 保存截图 / 保存为黑板文件）。 */
+function setBbSaveSub(on) {
+  if (bbSaveSub) bbSaveSub.classList.toggle("on", !!on);
+  const saveBtn = document.getElementById("bbSave");
+  if (saveBtn) saveBtn.setAttribute("aria-expanded", String(!!on));
+}
 function closeBbMoreMenu() {
   bbMoreMenu.classList.remove("on");
   bbMoreBtn.setAttribute("aria-expanded", "false");
+  setBbSaveSub(false);
   closeBbExitTip();
 }
 function toggleBbMoreMenu() {
   const on = !bbMoreMenu.classList.contains("on");
   closeBbExitTip(); // 菜单与退出确认卡片同位置（更多按钮上方），互斥显示
   if (on) closeBbPanel();          // 与设置抽屉互斥（同为 z=9）
+  if (!on) setBbSaveSub(false);
   bbMoreMenu.classList.toggle("on", on);
   bbMoreBtn.setAttribute("aria-expanded", String(on));
 }
@@ -3437,6 +3463,7 @@ async function enterBlackboard() {
   bbLayer.style.display = "block";
   // 每次进黑板从「仅第 1 张空页」开始（多页不跨会话保留，退出即清空仍是旧约定）。
   resetBlackboardPages();
+  closeBbPagePicker();
   // 每进一次黑板都从世界原点 + 1:1 开始（pan/scale 不跨会话保留；草稿要恢复视口自己带 __view）。
   setView(0, 0, 1);
   // 底栏（左下「更多」+ 右下分页）一次性显隐；收起态时两者一起藏。
@@ -3451,7 +3478,7 @@ async function enterBlackboard() {
   await setThrough(false);
   // dock 收到后进底部模式（参考 PPT 放映），并把右下角的退出球藏起来
   emit("blackboard-state", true).catch(() => {});
-  invoke("js_log", { msg: "[ink] 进入黑板模式（底栏通栏：退出 / 添加新截图 …工具栏… 保存笔迹|^ / 黑板设置）" }).catch(() => {});
+  invoke("js_log", { msg: "[ink] 进入黑板模式（底栏折叠：左下更多 / 右下分页 …工具栏…）" }).catch(() => {});
 }
 
 /** 退出黑板：按约定**清空黑板内容**（图片与笔迹都不留），回到普通透明批注层。 */
@@ -3498,6 +3525,7 @@ async function exitBlackboard() {
   setView(0, 0, 1);
   panGesture = null;
   closeBbExitTip();
+  closeBbPagePicker();
   redraw();
   // 退出必须按「进黑板之前」的穿透态还原；日志打实际值，真机可直接核对（issue #1）。
   const restoredThrough = bbPrevThrough;
@@ -3509,20 +3537,39 @@ async function exitBlackboard() {
 }
 
 /**
- * 合成黑板内容 → PNG data URL。顺序：底色 → 各图片（bbImages 顺序 = 层序）→ 笔迹。
+ * 合成**指定页**内容 → PNG data URL。顺序：底色 → 各图片（页内 bbImages 顺序 = 层序）→ 笔迹。
  *
- * 🔴 无边模式下主按钮按**全部内容包围盒**合成（A萌菌 11-21 拍板）：
- *    笔迹 / 贴图都是世界坐标，按 contentBounds() 的矩形新建离屏画布并逐条重放，
+ * 🔴 无边模式下按**该页全部内容包围盒**合成（A萌菌 11-21 拍板；12-31 扩展为任意页）：
+ *    笔迹 / 贴图都是世界坐标，按 pageContentBounds() 的矩形新建离屏画布并逐条重放，
  *    不能再 drawImage(canvas)（那只是当前视口的位图，屏外内容会丢）。
  *    橡皮笔画走 destination-out，所以先重放到一张**透明**离屏画布，再盖到已填
  *    底色的 tmp 上 —— 否则橡皮会把底色一起挖穿（黑板橡皮只擦笔迹，不擦底色）。
- *    「截图保存」不走这里，永远按电脑屏幕的当前视口（issue #3 口径）。
- * 非无边 / 没有内容时保持原来的视口合成，旧行为逐像素不变。
- * `withImages=false` 对应 ^ 里的「保存笔迹(不包含图片)」。
+ * 非无边 / 没有内容时按视口合成（底色 + 贴图 + 重放笔迹，等价旧行为）。
+ * `withImages=false` 对应「仅保存笔迹」（不画贴图）。
  */
-function compositeBlackboard(withImages = true) {
+function compositeBlackboardPage(page, withImages = true) {
   const dpr = window.devicePixelRatio || 1;
-  const bounds = contentBounds(withImages);
+  const pg = page || { strokes, bbImages, view: { panX, panY, scale: viewScale } };
+  const bounds = pageContentBounds(pg, withImages);
+  const drawImages = (tctx, ox, oy) => {
+    if (!withImages) return;
+    for (const it of pg.bbImages || []) {
+      const el = it.el;
+      const w = it.iw || (el ? el.offsetWidth || parseFloat(el.style.width) : 0);
+      const h = it.ih || (el ? el.offsetHeight || parseFloat(el.style.height) : 0);
+      if (!el || w < 1 || h < 1) continue;
+      tctx.drawImage(el, ((it.wx || 0) - ox) * dpr, ((it.wy || 0) - oy) * dpr, w * dpr, h * dpr);
+    }
+  };
+  const paintLayer = (w, h, ox, oy) => {
+    const layer = document.createElement("canvas");
+    layer.width = w;
+    layer.height = h;
+    const lctx = layer.getContext("2d");
+    lctx.setTransform(dpr, 0, 0, dpr, -ox * dpr, -oy * dpr);
+    for (const s of pg.strokes || []) paintStroke(s, lctx);
+    return layer;
+  };
   if (!bounds) {
     const tmp = document.createElement("canvas");
     tmp.width = canvas.width;
@@ -3530,14 +3577,8 @@ function compositeBlackboard(withImages = true) {
     const tctx = tmp.getContext("2d");
     tctx.fillStyle = bbBgColor;
     tctx.fillRect(0, 0, tmp.width, tmp.height);
-    if (withImages) {
-      for (const it of bbImages) {
-        const r = it.el.getBoundingClientRect();
-        if (r.width < 1 || r.height < 1) continue;
-        tctx.drawImage(it.el, r.left * dpr, r.top * dpr, r.width * dpr, r.height * dpr);
-      }
-    }
-    tctx.drawImage(canvas, 0, 0);
+    drawImages(tctx, 0, 0);
+    tctx.drawImage(paintLayer(tmp.width, tmp.height, 0, 0), 0, 0);
     return tmp.toDataURL("image/png");
   }
 
@@ -3551,20 +3592,8 @@ function compositeBlackboard(withImages = true) {
   const tctx = tmp.getContext("2d");   // 默认 transform=1，坐标一律物理像素
   tctx.fillStyle = bbBgColor;
   tctx.fillRect(0, 0, tmp.width, tmp.height);
-  if (withImages) {
-    for (const it of bbImages) {
-      const w = it.iw || it.el.offsetWidth, h = it.ih || it.el.offsetHeight;
-      if (w < 1 || h < 1) continue;
-      tctx.drawImage(it.el, ((it.wx || 0) - ox) * dpr, ((it.wy || 0) - oy) * dpr, w * dpr, h * dpr);
-    }
-  }
-  const layer = document.createElement("canvas");
-  layer.width = tmp.width;
-  layer.height = tmp.height;
-  const lctx = layer.getContext("2d");
-  lctx.setTransform(dpr, 0, 0, dpr, -ox * dpr, -oy * dpr);
-  for (const s of strokes) paintStroke(s, lctx);
-  tctx.drawImage(layer, 0, 0);
+  drawImages(tctx, ox, oy);
+  tctx.drawImage(paintLayer(tmp.width, tmp.height, ox, oy), 0, 0);
 
   // 无界内容可能远超屏幕：超过上限就等比缩小输出，内容不丢、内存不爆。
   const scale = Math.min(1, BB_SAVE_MAX / tmp.width, BB_SAVE_MAX / tmp.height);
@@ -3580,50 +3609,269 @@ function compositeBlackboard(withImages = true) {
   return tmp.toDataURL("image/png");
 }
 
-/** 主按钮「保存笔迹」：合成黑板内容并落盘到 snapshots/（含图片）。 */
-async function saveBlackboard(withImages = true) {
+/** 当前页合成（兼容旧调用点）。 */
+function compositeBlackboard(withImages = true) {
+  return compositeBlackboardPage(bbPages[bbPageIndex], withImages);
+}
+
+// ── 12-31 黑板保存三件套：仅保存笔迹 / 保存截图 / 保存为黑板文件 ───────────
+// 任一选项在**有分页（>1 页）**时都先弹页面多选弹窗；单页直接按第 1 页保存。
+let bbPagePickAction = null;
+let bbPagePickSelected = new Set();
+
+/** 按所选页面把图像落盘到 snapshots/；withImages=true 为「保存截图」，false 为「仅保存笔迹」。 */
+async function saveBlackboardPages(indices, withImages) {
   if (!blackboard) return;
-  const tag = withImages ? "含图片" : "不包含图片";
+  saveCurrentBbPage();
+  const tag = withImages ? "保存截图" : "仅保存笔迹";
+  let ok = 0;
+  for (const idx of indices) {
+    const page = bbPages[idx];
+    if (!page) continue;
+    try {
+      const data = compositeBlackboardPage(page, withImages).split(",")[1];
+      const path = await invoke("save_screenshot", { data });
+      ok += 1;
+      invoke("js_log", { msg: `[ink] ${tag}（第 ${idx + 1}/${bbPages.length} 页）→ ${path}` }).catch(() => {});
+    } catch (err) {
+      console.error(`[ink] ${tag}失败`, err);
+      invoke("js_log", { msg: `[ink] ${tag}（第 ${idx + 1} 页）失败：${err}` }).catch(() => {});
+    }
+  }
+  if (ok) showToast(`已保存 ${ok} 页`);
+}
+
+/** 黑板文件默认名（另存为对话框里的初始文件名）。 */
+function bbFileDefaultName() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `黑板-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.amengbb`;
+}
+
+/** 单页序列化：笔迹（世界坐标）+ 贴图（dataUrl 与世界几何）+ 视口。 */
+function serializeBlackboardPage(page) {
+  return {
+    view: {
+      panX: (page.view && page.view.panX) || 0,
+      panY: (page.view && page.view.panY) || 0,
+      scale: (page.view && page.view.scale) || 1,
+    },
+    strokes: (page.strokes || []).map((s) => ({
+      type: s.type,
+      color: s.color,
+      width: s.width,
+      points: (s.points || []).map((pt) => ({ x: pt.x, y: pt.y })),
+    })),
+    images: (page.bbImages || [])
+      .filter((it) => typeof it.dataUrl === "string" && it.dataUrl.startsWith("data:image/"))
+      .map((it) => ({
+        dataUrl: it.dataUrl,
+        wx: it.wx || 0,
+        wy: it.wy || 0,
+        iw: it.iw || 0,
+        ih: it.ih || 0,
+      })),
+  };
+}
+
+/** 组装黑板文件载荷（.amengbb JSON）：自包含，带底色与手势开关状态。 */
+function buildBbFilePayload(indices) {
+  saveCurrentBbPage();
+  const curPos = indices.indexOf(bbPageIndex);
+  return {
+    format: "amengboard.blackboard",
+    version: 1,
+    savedAt: new Date().toISOString(),
+    bg: bbBgColor,
+    borderless: borderlessBlackboard,
+    currentPage: curPos >= 0 ? curPos : 0,
+    pages: indices.filter((i) => bbPages[i]).map((i) => serializeBlackboardPage(bbPages[i])),
+  };
+}
+
+/** 「保存为黑板文件」：弹系统另存为对话框；取消（返回 null）不提示。 */
+async function saveBlackboardFile(indices) {
+  if (!blackboard) return;
   try {
-    const data = compositeBlackboard(withImages).split(",")[1];
-    const path = await invoke("save_screenshot", { data });
-    invoke("js_log", { msg: `[ink] 保存笔迹（${tag}）→ ${path}` }).catch(() => {});
+    const payload = buildBbFilePayload(indices);
+    const path = await invoke("save_blackboard_file", {
+      data: JSON.stringify(payload),
+      defaultName: bbFileDefaultName(),
+    });
+    if (!path) return;
+    showToast(`已保存黑板文件（${payload.pages.length} 页）`);
+    invoke("js_log", { msg: `[ink] 保存为黑板文件（${payload.pages.length} 页）→ ${path}` }).catch(() => {});
   } catch (err) {
-    console.error("[ink] 保存笔迹失败", err);
-    invoke("js_log", { msg: `[ink] 保存笔迹（${tag}）失败：${err}` }).catch(() => {});
+    console.error("[ink] 保存黑板文件失败", err);
+    showToast(`保存黑板文件失败：${err}`);
+    invoke("js_log", { msg: `[ink] 保存黑板文件失败：${err}` }).catch(() => {});
   }
 }
 
-/**
- * 「截图保存」：抓一帧**电脑屏幕**直接落盘（A萌菌 11-14 issue #3）。
- *
- * 黑板态 ink 全屏盖着不透明底色，按「所见即所得」抓屏只会得到灰绿黑板 ——
- * 用户要的是底下的 PPT / 桌面。所以走 `excludeInk: true`：Rust 用
- * WDA_EXCLUDEFROMCAPTURE 把整个 ink 窗口从捕获面剔除，抓到的帧里既没有黑板
- * 底色 / 贴图 / 笔迹，也没有底栏 / 浮条 / 手柄 ⇒ **不再叠 canvas**
- * （叠了等于把黑板内容又混回电脑屏幕里）。
- *
- * WDA 只影响捕获面、屏幕上 ink 照常显示（不会闪屏）；下面的显式隐藏是
- * 老系统降级 hide 路径的兜底，也顺手保证抓帧瞬间按钮点不到。
- */
-async function saveBlackboardScreenshot() {
+/** 打开黑板文件：校验页结构（笔迹走 validateStrokes），任何一页坏就整份拒绝。 */
+function parseBbFile(text) {
+  let obj;
+  try { obj = JSON.parse(text); } catch (e) { throw new Error("不是合法 JSON"); }
+  if (!obj || obj.format !== "amengboard.blackboard") throw new Error("不是黑板文件");
+  if (!Array.isArray(obj.pages) || !obj.pages.length) throw new Error("黑板文件没有页面");
+  const pages = obj.pages.map((raw, i) => {
+    const p = raw && typeof raw === "object" ? raw : {};
+    const strokes = Array.isArray(p.strokes) ? p.strokes : [];
+    const v = validateStrokes(strokes);
+    if (!v.ok) throw new Error(`第 ${i + 1} 页：${v.why}`);
+    const images = Array.isArray(p.images)
+      ? p.images.filter((it) => it && typeof it.dataUrl === "string" && it.dataUrl.startsWith("data:image/"))
+      : [];
+    const view = p.view && typeof p.view === "object" ? p.view : {};
+    return {
+      view: {
+        panX: typeof view.panX === "number" && isFinite(view.panX) ? view.panX : 0,
+        panY: typeof view.panY === "number" && isFinite(view.panY) ? view.panY : 0,
+        scale: typeof view.scale === "number" && isFinite(view.scale) ? view.scale : 1,
+      },
+      strokes,
+      images,
+    };
+  });
+  return {
+    bg: typeof obj.bg === "string" && /^#[0-9a-fA-F]{6}$/.test(obj.bg) ? obj.bg : null,
+    borderless: typeof obj.borderless === "boolean" ? obj.borderless : null,
+    currentPage: typeof obj.currentPage === "number" ? obj.currentPage : 0,
+    pages,
+  };
+}
+
+/** 把一份黑板文件替换进当前黑板：全部页（笔迹+贴图+视口）一次还原。 */
+function applyBbFile(data) {
+  if (!blackboard || !data || !data.pages || !data.pages.length) return;
+  closeBbMoreMenu();
+  closeBbPagePicker();
+  closeBbPanel();
+  cancelBbPageInteractions();
+  // 先收敛多指手势开关：它若从开切成关会把**当前旧页**烘回屏幕系，不能等新页挂上再切。
+  if (typeof data.borderless === "boolean" && data.borderless !== borderlessBlackboard) {
+    setBorderlessBlackboard(data.borderless, false);
+  }
+  for (const p of bbPages) {
+    for (const it of p.bbImages || []) {
+      if (it.el && it.el.parentNode) it.el.remove();
+    }
+  }
+  const pages = data.pages.map((raw) => {
+    const page = newBbPage();
+    page.strokes = raw.strokes;
+    page.bbImages = raw.images.map((r) => {
+      const el = document.createElement("img");
+      el.src = r.dataUrl;
+      el.draggable = false;
+      el.alt = "";
+      return {
+        el, dataUrl: r.dataUrl,
+        wx: Number(r.wx) || 0, wy: Number(r.wy) || 0,
+        iw: Number(r.iw) || 0, ih: Number(r.ih) || 0,
+        page,
+      };
+    });
+    page.bbSeq = page.bbImages.length;
+    page.view = { panX: raw.view.panX, panY: raw.view.panY, scale: raw.view.scale };
+    return page;
+  });
+  bbPages = pages;
+  bbPageIndex = clampPageIndex(data.currentPage, pages.length);
+  const page = bbPages[bbPageIndex];
+  strokes = page.strokes;
+  redoStack = page.redoStack;
+  clearStack = page.clearStack;
+  bbImages = page.bbImages;
+  bbSeq = page.bbSeq;
+  for (const it of bbImages) bbLayer.appendChild(it.el);
+  if (data.bg) setBbBgColor(data.bg);
+  setView(page.view.panX, page.view.panY, page.view.scale);
+  renderBbPager();
+  showToast(`已打开黑板文件（${pages.length} 页）`);
+  invoke("js_log", { msg: `[ink] 打开黑板文件：${pages.length} 页，当前第 ${bbPageIndex + 1} 页` }).catch(() => {});
+}
+
+async function openBlackboardFile() {
+  closeBbMoreMenu();
+  try {
+    const text = await invoke("open_blackboard_file");
+    if (!text) return;
+    applyBbFile(parseBbFile(text));
+  } catch (err) {
+    console.error("[ink] 打开黑板文件失败", err);
+    showToast(`打开黑板文件失败：${err}`);
+    invoke("js_log", { msg: `[ink] 打开黑板文件失败：${err}` }).catch(() => {});
+  }
+}
+
+/** 页面多选弹窗：列出所有页（当前页标注），可勾选 / 全选。 */
+function renderBbPagePicker() {
+  if (!bbPagePickList) return;
+  bbPagePickList.textContent = "";
+  bbPages.forEach((p, i) => {
+    const row = document.createElement("label");
+    row.className = "bbPickRow";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.dataset.page = String(i);
+    cb.checked = bbPagePickSelected.has(i);
+    const name = document.createElement("span");
+    name.textContent = `第 ${i + 1} 页${i === bbPageIndex ? "（当前）" : ""}`;
+    const meta = document.createElement("span");
+    meta.className = "bbPickMeta";
+    meta.textContent = `${(p.strokes || []).length} 笔 · ${(p.bbImages || []).length} 图`;
+    row.append(cb, name, meta);
+    bbPagePickList.appendChild(row);
+  });
+  syncBbPagePickAll();
+}
+function syncBbPagePickAll() {
+  if (!bbPagePickAll) return;
+  const total = bbPages.length;
+  const sel = bbPagePickSelected.size;
+  bbPagePickAll.checked = total > 0 && sel === total;
+  bbPagePickAll.indeterminate = sel > 0 && sel < total;
+  if (bbPagePickOk) bbPagePickOk.disabled = sel === 0;
+}
+function openBbPagePicker(action) {
+  if (!bbPagePick) return;
+  closeBbMoreMenu();
+  bbPagePickAction = action;
+  saveCurrentBbPage();
+  bbPagePickSelected = new Set(bbPages.map((_, i) => i));
+  renderBbPagePicker();
+  bbPagePick.classList.add("on");
+  bbPagePick.setAttribute("aria-hidden", "false");
+}
+function closeBbPagePicker() {
+  bbPagePickAction = null;
+  if (!bbPagePick) return;
+  bbPagePick.classList.remove("on");
+  bbPagePick.setAttribute("aria-hidden", "true");
+}
+function confirmBbPagePicker() {
+  const action = bbPagePickAction;
+  const indices = [...bbPagePickSelected].sort((a, b) => a - b);
+  if (!action || !indices.length) return;
+  closeBbPagePicker();
+  runBbSaveAction(action, indices);
+}
+function runBbSaveAction(action, indices) {
+  if (action === "ink-only") return saveBlackboardPages(indices, false);
+  if (action === "screenshot") return saveBlackboardPages(indices, true);
+  if (action === "bbfile") return saveBlackboardFile(indices);
+}
+/** 保存入口统一走这里：多页先选页，单页直接按第 1 页保存。 */
+function requestBbSave(action) {
   if (!blackboard) return;
   closeBbMoreMenu();
-  setBbBarVisible(false);
-  bbToolbar.classList.remove("on");
-  bbHandles.classList.remove("on");
-  try {
-    await new Promise((r) => setTimeout(r, 60));
-    const url = await invoke("capture_screen", { excludeInk: true });
-    const path = await invoke("save_screenshot", { data: url.split(",")[1] });
-    invoke("js_log", { msg: `[ink] 截图保存（电脑屏幕，已排除 ink 层）→ ${path}` }).catch(() => {});
-  } catch (err) {
-    console.error("[ink] 截图保存失败", err);
-    invoke("js_log", { msg: `[ink] 截图保存失败：${err}` }).catch(() => {});
-  } finally {
-    setBbBarVisible(true);
-    renderBbHandles();
+  saveCurrentBbPage();
+  if (bbPages.length <= 1) {
+    runBbSaveAction(action, [0]);
+    return;
   }
+  openBbPagePicker(action);
 }
 
 // ── 黑板底栏折叠接线（12-18）────────────────────────────────────
@@ -3649,11 +3897,24 @@ bbMoreMenu.addEventListener("click", (e) => {
   if (!btn) return;
   // 点其它菜单项时：气泡随之收起（仅「退出」首次点击保留菜单并弹确认气泡）
   if (btn.id !== "bbExit") closeBbExitTip();
-  // 「保存笔迹」的三种方式：含图片（主项）/ 仅笔迹 / 截图保存
-  if (btn.dataset.save === "ink-only") { closeBbMoreMenu(); saveBlackboard(false); return; }
-  if (btn.dataset.save === "screenshot") { closeBbMoreMenu(); saveBlackboardScreenshot(); return; }
+  // 多指手势开关（12-31 从黑板设置外移到更多）：点后不关菜单，切换并落盘。
+  if (btn.id === "bbGestureSwitch") {
+    setBorderlessBlackboard(!borderlessBlackboard);
+    return;
+  }
+  // 「保存」主项：展开 / 收起三项保存方式（不关菜单）。
+  if (btn.id === "bbSave") {
+    closeBbExitTip();
+    setBbSaveSub(!bbSaveSub.classList.contains("on"));
+    return;
+  }
+  // 三项保存方式：统一走 requestBbSave —— 多页先弹页面多选，单页直接保存。
+  if (btn.dataset.save) {
+    requestBbSave(btn.dataset.save);
+    return;
+  }
   switch (btn.id) {
-    case "bbSave": closeBbMoreMenu(); saveBlackboard(true); break;
+    case "bbOpenFile": closeBbMoreMenu(); openBlackboardFile(); break;
     // 【添加新截图】复用已有「框选 → 插入」链路：框选完点「插入」会 emit
     // screenshot-insert → enterBlackboard()（已在黑板则直接跳过）→ addBbImage()。
     case "bbAddShot": closeBbMoreMenu(); beginCapture("shot"); break;
@@ -3680,6 +3941,26 @@ bbExitConfirm.addEventListener("click", (e) => {
   exitBlackboard();
 });
 
+// ── 保存前的页面选择弹窗接线（12-31）──────────────────────────────
+bbPagePickList.addEventListener("change", (e) => {
+  const cb = e.target.closest("input[data-page]");
+  if (!cb) return;
+  const idx = Number(cb.dataset.page);
+  if (cb.checked) bbPagePickSelected.add(idx);
+  else bbPagePickSelected.delete(idx);
+  syncBbPagePickAll();
+});
+bbPagePickAll.addEventListener("change", () => {
+  if (bbPagePickAll.checked) bbPagePickSelected = new Set(bbPages.map((_, i) => i));
+  else bbPagePickSelected = new Set();
+  renderBbPagePicker();
+});
+bbPagePickOk.addEventListener("click", confirmBbPagePicker);
+bbPagePickCancel.addEventListener("click", closeBbPagePicker);
+bbPagePick.addEventListener("click", (e) => {
+  if (e.target === bbPagePick) closeBbPagePicker();
+});
+
 // 抽屉内部：模式 tab / 卡片折叠 / 背景色 / 无边开关 / 展台控制，全部委托到容器。
 bbPanel.querySelector("#bbModeTabs").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-mode]");
@@ -3696,11 +3977,6 @@ bbPanel.addEventListener("click", (e) => {
   if (sw) {
     setBbBgColor(sw.dataset.bg);
     persistBbPatch({ bbBgColor });
-    return;
-  }
-  const seg = e.target.closest('[data-toggle="borderless"] button[data-val]');
-  if (seg) {
-    setBorderlessBlackboard(seg.dataset.val === "on");
     return;
   }
   const stage = e.target.closest("button[data-stage]");
