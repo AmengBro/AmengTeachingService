@@ -3,7 +3,7 @@
  *
  * 外部程序命令行拉起 AmengBoard 时：
  *   --side     ⇒ dock「更多」右侧新增「退出程序」按钮（默认隐藏，side-mode 显示），点击 invoke quit_app
- *   --snapshot ⇒ ink 启动即抓一帧电脑屏幕，作可移动贴图进黑板
+ *   --snapshot ⇒ ink 启动打开框选截图，选完插入黑板（退出黑板一并退出程序）
  *
  * 本机 CDP 运行时探针全废（WebView2 157 吞调试端口），所以这里做
  * 「纯逻辑 + 源码接线」验证：启动标志解析用纯函数镜像测，
@@ -84,13 +84,14 @@ console.log("== D. ink.js --snapshot 链路 ==");
 t("D1 主动查询 get_launch_flags", /invoke\("get_launch_flags"\)/.test(ink));
 t("D2 snapshot 延迟等窗口就绪（避 WDA 未生效坑）",
   /!flags\.snapshot[\s\S]{0,250}?350/.test(ink));
-t("D3 抓屏 excludeInk:true（排除 ink+dock 拿纯屏帧）",
-  /flags\.snapshot[\s\S]{0,500}?capture_screen", \{ excludeInk: true \}/.test(ink));
-t("D4 走既有 screenshot-insert 链路（进黑板 + 可移动贴图）",
-  /flags\.snapshot[\s\S]{0,600}?emit\("screenshot-insert", \{ dataUrl \}\)/.test(ink));
+t("D3 启动截图走框选覆盖层 beginCapture(\"shot\")（不再整屏直拍）",
+  /flags\.snapshot[\s\S]{0,600}?beginCapture\("shot"\)/.test(ink)
+  && !/flags\.snapshot[\s\S]{0,900}?capture_screen/.test(ink));
+t("D4 选区插入走既有 screenshot-insert 链路（insertShot → emit）",
+  /async function insertShot\(\)[\s\S]{0,1000}?emit\("screenshot-insert", \{ dataUrl \}\)/.test(ink));
 t("D5 监听器存在：screenshot-insert ⇒ enterBlackboard + addBbImage",
   /listen\("screenshot-insert"[\s\S]{0,200}?await enterBlackboard\(\);[\s\S]{0,80}?addBbImage\(dataUrl\)/.test(ink));
-t("D6 抓屏失败有兜底 toast，不静默", /--snapshot 抓屏失败[\s\S]{0,80}?showToast/.test(ink));
+t("D6 打开框选失败有兜底 toast，不静默", /--snapshot 打开框选失败[\s\S]{0,80}?showToast/.test(ink));
 t("D7 进黑板前点亮 canvas（启动 ink-visible=false 会让笔迹层透明）",
   /flags\.snapshot[\s\S]{0,600}?canvas\.style\.opacity = "1"/.test(ink));
 t("D8 --snapshot 记为一次性模式，退出黑板后一并 quit_app",

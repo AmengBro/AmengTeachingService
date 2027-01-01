@@ -2789,9 +2789,31 @@ function blackboardHasChanges() {
 
 /** 12-18 折叠后的「更多」flyout 菜单（含原来的 保存/添加截图/退出/黑板设置）。
  *  与设置抽屉互斥（同为 z=9），与 ^ 菜单的旧逻辑合流到这里。 */
-/** 展开 / 收起保存子菜单（仅保存笔迹 / 保存截图 / 保存为黑板文件）。 */
+/** 保存子菜单：贴到「更多」菜单右侧展开；右侧放不下翻到左侧，上下夹在视口内。
+ *  坐标相对 #bbMoreWrap（子菜单与主菜单同挂在它下面，避免被主菜单 overflow 裁剪）。 */
+function positionBbSaveSub() {
+  if (!bbMoreWrap || !bbMoreMenu || !bbSave || !bbSaveSub) return;
+  const wrap = bbMoreWrap.getBoundingClientRect();
+  const menu = bbMoreMenu.getBoundingClientRect();
+  const item = bbSave.getBoundingClientRect();
+  const w = bbSaveSub.offsetWidth || 170;
+  const h = bbSaveSub.offsetHeight || 0;
+  const gap = 6;
+  let x = menu.right + gap;
+  if (x + w > window.innerWidth - 4) x = menu.left - gap - w;
+  x = Math.max(4, Math.min(x, window.innerWidth - 4 - w));
+  let y = item.top;
+  if (y + h > window.innerHeight - 4) y = window.innerHeight - 4 - h;
+  y = Math.max(4, y);
+  bbSaveSub.style.left = `${Math.round(x - wrap.left)}px`;
+  bbSaveSub.style.top = `${Math.round(y - wrap.top)}px`;
+}
+/** 展开 / 收起保存子菜单（侧边浮层：仅保存笔迹 / 保存截图 / 保存为黑板文件）。 */
 function setBbSaveSub(on) {
-  if (bbSaveSub) bbSaveSub.classList.toggle("on", !!on);
+  if (bbSaveSub) {
+    bbSaveSub.classList.toggle("on", !!on);
+    if (on) positionBbSaveSub();
+  }
   const saveBtn = document.getElementById("bbSave");
   if (saveBtn) saveBtn.setAttribute("aria-expanded", String(!!on));
 }
@@ -3900,7 +3922,7 @@ bbPageNext.addEventListener("click", (e) => {
   if (target === "add") addBbPage();
   else gotoBbPage(target);
 });
-bbMoreMenu.addEventListener("click", (e) => {
+function onBbMoreClick(e) {
   const btn = e.target.closest("button");
   if (!btn) return;
   // 点其它菜单项时：气泡随之收起（仅「退出」首次点击保留菜单并弹确认气泡）
@@ -3940,7 +3962,14 @@ bbMoreMenu.addEventListener("click", (e) => {
       }
       break;
   }
-});
+}
+// 「更多」主菜单与保存子菜单（独立浮层，挂在 #bbMoreWrap 下、不再嵌套于主菜单）共用委托
+bbMoreMenu.addEventListener("click", onBbMoreClick);
+bbSaveSub.addEventListener("click", onBbMoreClick);
+// 主菜单内容滚动时重新对齐子菜单（避免子菜单漂在旧位置）
+bbMoreMenu.addEventListener("scroll", () => {
+  if (bbSaveSub.classList.contains("on")) positionBbSaveSub();
+}, { passive: true });
 // 退出确认卡片里的圆角矩形「退出」按钮：唯一真退出入口
 bbExitConfirm.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -4069,33 +4098,26 @@ window.addEventListener("resize", () => {
 });
 
 // ── 启动参数 --snapshot（外部程序命令行拉起）────────────────────
-// 启动即抓一帧「当前电脑屏幕」，作为**可移动贴图**进入黑板（不是铺满背景）。
+// 启动后打开「框选截图」覆盖层（与「添加新截图」同一套）：用户拖出选区 → 点「插入」
+// 走 screenshot-insert 进黑板并贴图。不再是整屏直拍，启动截图也能自己选区。
 // 🔴 时序两道保险：
 //   ① 主动查询 get_launch_flags（不靠 emit，避开 WebView 未加载完被丢）；
-//   ② 延迟 350ms 再抓——刚启动时 ink 全屏层 / WDA 排除标志可能还没稳，
+//   ② 延迟 350ms 再抓——刚启动时 ink 全屏层 / dock 排除标志可能还没稳，
 //      过早抓会拍到自己的窗口。capture_screen 内部还会再等 40ms。
-// 抓屏走 excludeInk:true：WDA 把 ink + dock 都排除，拿到纯电脑屏幕帧；
-// 之后 emit screenshot-insert 复用既有链路（enterBlackboard → addBbImage）。
 invoke("get_launch_flags")
   .then(async (flags) => {
     if (!flags || !flags.snapshot) return;
     snapshotLaunch = true;
-    invoke("js_log", { msg: "[启动] --snapshot：350ms 后抓屏并进入黑板" }).catch(() => {});
+    invoke("js_log", { msg: "[启动] --snapshot：350ms 后打开框选截图" }).catch(() => {});
     await new Promise((r) => setTimeout(r, 350));
     try {
-      // 黑板态抓屏要 peek（让出底屏）+ excludeInk；这里还没进黑板，但 includeInk=false
-      // 同样把 ink/dock 排除，抓到的是桌面 / PPT 原本的样子。
-      const dataUrl = await invoke("capture_screen", { excludeInk: true });
-      if (!dataUrl) throw new Error("抓屏返回空");
       // 启动默认 dock 广播过 ink-visible=false ⇒ canvas opacity=0。黑板底图/贴图
       // 在 bbLayer 不受影响，但**笔迹画布**还是透明的；进黑板要能立刻批注，先点亮。
       canvas.style.opacity = "1";
-      emit("screenshot-insert", { dataUrl }).catch((err) =>
-        invoke("js_log", { msg: `[启动] --snapshot 发图失败：${err}` }).catch(() => {})
-      );
-      invoke("js_log", { msg: `[启动] --snapshot：已发出 screenshot-insert（${dataUrl.length} 字节）` }).catch(() => {});
+      await beginCapture("shot");
+      invoke("js_log", { msg: "[启动] --snapshot：框选截图已打开" }).catch(() => {});
     } catch (err) {
-      invoke("js_log", { msg: `[启动] --snapshot 抓屏失败：${err}` }).catch(() => {});
+      invoke("js_log", { msg: `[启动] --snapshot 打开框选失败：${err}` }).catch(() => {});
       showToast("启动截图失败，请手动点「添加新截图」");
     }
   })

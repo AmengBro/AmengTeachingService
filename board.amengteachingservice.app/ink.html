@@ -377,18 +377,38 @@
     .bbMenuItem:hover { background: var(--fill-hover); }
     .bbMenuItem:active { background: var(--fill-press); }
     .bbMenuItem svg { width: var(--bar-icon); height: var(--bar-icon); flex: none; display: block; color: var(--fg-secondary); }
-    /* 二级项（保存的另三种方式）：缩进与主项文字对齐 */
-    .bbMenuItem.bbSub { padding-left: 39px; }
 
-    /* 保存子菜单：点「保存」展开三项（仅保存笔迹 / 保存截图 / 保存为黑板文件）。 */
-    #bbSaveSub { display: none; flex-direction: column; gap: 2px; }
+    /* 保存子菜单（01-01 改为向侧边展开的二级浮层）：点「保存」在「更多」菜单的
+       右侧弹出独立小面板（三项保存方式），不再挤在主菜单里竖向展开。
+       位置由 JS（positionBbSaveSub）按菜单与「保存」项的屏幕坐标实时计算，
+       右侧放不下自动翻到左侧、上下夹在视口内。 */
+    #bbSaveSub {
+      display: none;
+      position: absolute;
+      left: 0;
+      top: 0;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 170px;
+      max-height: calc(100vh - 16px);
+      overflow-y: auto;
+      padding: 6px;
+      border: 0.5px solid var(--stroke-control);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--highlight);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      z-index: 10;
+      white-space: nowrap;
+    }
     #bbSaveSub.on { display: flex; }
     #bbSave .bbChev {
       width: 12px; height: 12px; margin-left: auto; flex: none;
       color: var(--fg-secondary);
-      transition: transform var(--fast) var(--ease);
+      transition: color var(--fast) var(--ease);
     }
-    #bbSave[aria-expanded="true"] .bbChev { transform: rotate(90deg); }
+    #bbSave[aria-expanded="true"] .bbChev { color: var(--fg); }
 
     /* 更多菜单里的「多指手势」开关行（12-31 从黑板设置外移到更多）：
        开 = 操作黑板（多指平移/缩放），关 = 多人书写（每指各自落笔）。 */
@@ -1067,11 +1087,6 @@
         <span>保存</span>
         <svg class="bbChev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
       </button>
-      <div id="bbSaveSub" role="menu" aria-label="保存方式">
-        <button class="bbMenuItem bbSub" type="button" role="menuitem" data-save="ink-only">仅保存笔迹</button>
-        <button class="bbMenuItem bbSub" type="button" role="menuitem" data-save="screenshot">保存截图</button>
-        <button class="bbMenuItem bbSub" type="button" role="menuitem" data-save="bbfile">保存为黑板文件</button>
-      </div>
       <button id="bbOpenFile" class="bbMenuItem" type="button" role="menuitem">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
         <span>打开黑板文件</span>
@@ -1099,6 +1114,13 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 6 9.4a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 11 4.6V4.5a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16 6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 21.4 11H21.5a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
         <span>黑板设置</span>
       </button>
+    </div>
+    <!-- 保存二级菜单：挂在 #bbMoreWrap 下、与 #bbMoreMenu 平级（不再嵌套在菜单内部，
+         避免被菜单的 overflow-y:auto 裁剪）；向主菜单右侧展开，坐标由 JS 计算。 -->
+    <div id="bbSaveSub" role="menu" aria-label="保存方式">
+      <button class="bbMenuItem bbSub" type="button" role="menuitem" data-save="ink-only">仅保存笔迹</button>
+      <button class="bbMenuItem bbSub" type="button" role="menuitem" data-save="screenshot">保存截图</button>
+      <button class="bbMenuItem bbSub" type="button" role="menuitem" data-save="bbfile">保存为黑板文件</button>
     </div>
     <button id="bbMoreBtn" type="button" title="更多黑板操作" aria-haspopup="menu" aria-controls="bbMoreMenu" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>

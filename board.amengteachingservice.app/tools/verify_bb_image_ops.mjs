@@ -131,14 +131,16 @@ const dockJs = fs.readFileSync(path.join(APP, "src/dock.js"), "utf8");
 t("C1  折叠容器 #bbMoreWrap + 入口按钮 #bbMoreBtn + flyout #bbMoreMenu 存在",
   hasHtml(/<div id="bbMoreWrap">/) && hasHtml(/<button id="bbMoreBtn"/) && hasHtml(/<div id="bbMoreMenu"/));
 // 用 DOM 顺序断言，避免被内联 SVG 的长度撑爆正则范围
-t("C2  菜单顺序：保存笔迹 → 仅笔迹/截图保存 → 添加新截图 → 作为截图插入 → 退出 → 黑板设置",
-  html.indexOf('id="bbSave"') < html.indexOf('data-save="ink-only"')
-  && html.indexOf('data-save="ink-only"') < html.indexOf('data-save="screenshot"')
-  && html.indexOf('data-save="screenshot"') < html.indexOf('id="bbAddShot"')
+t("C2  主菜单顺序：保存 → 打开黑板文件 → 添加新截图 → 作为截图插入 → 退出 → 黑板设置；保存子菜单为独立侧边浮层",
+  html.indexOf('id="bbSave"') < html.indexOf('id="bbOpenFile"')
+  && html.indexOf('id="bbOpenFile"') < html.indexOf('id="bbAddShot"')
   && html.indexOf('id="bbAddShot"') < html.indexOf('id="bbInsertStage"')
   && html.indexOf('id="bbInsertStage"') < html.indexOf('id="bbExit"')
   && html.indexOf('id="bbExit"') < html.indexOf('id="bbSettings"')
-  && html.indexOf('id="bbSettings"') < html.indexOf('id="bbPanel"'));
+  && html.indexOf('id="bbSettings"') < html.indexOf('id="bbSaveSub"')
+  && html.indexOf('id="bbSaveSub"') < html.indexOf('id="bbMoreBtn"')
+  && html.indexOf('id="bbSettings"') < html.indexOf('id="bbPanel"')
+  && /<div id="bbSaveSub" role="menu" aria-label="保存方式">[\s\S]{0,420}?data-save="ink-only">仅保存笔迹<[\s\S]{0,160}?data-save="screenshot">保存截图<[\s\S]{0,160}?data-save="bbfile">保存为黑板文件</.test(html));
 t("C3  入口按钮 #bbMoreBtn 在菜单之后、#bbPanel 之前",
   html.indexOf('id="bbMoreMenu"') < html.indexOf('id="bbMoreBtn"')
   && html.indexOf('id="bbMoreBtn"') < html.indexOf('id="bbPanel"'));
@@ -466,6 +468,12 @@ console.log("== K. 12-31 保存三件套 / 页面选择 / 黑板文件 / 多指�
   t("K6  黑板文件不写隐藏格式：扩展名 .amengbb + 默认目录 <数据根>/blackboards",
     /"amengbb"/.test(rust) && /join\("blackboards"\)/.test(rust)
     && /\.amengbb/.test(js));
+  t("K7  保存子菜单改为向侧边展开的浮层（绝对定位、贴主菜单右侧、越界翻到左侧、点击委托独立挂）",
+    /#bbSaveSub\s*\{[\s\S]{0,260}?position:\s*absolute;/.test(html)
+    && /function positionBbSaveSub\(\)[\s\S]{0,900}?menu\.right \+ gap/.test(js)
+    && /if \(x \+ w > window\.innerWidth - 4\) x = menu\.left - gap - w;/.test(js)
+    && /bbSaveSub\.addEventListener\("click", onBbMoreClick\)/.test(js)
+    && /function setBbSaveSub\(on\)[\s\S]{0,180}?if \(on\) positionBbSaveSub\(\)/.test(js));
 }
 
 console.log("== D. 语法 ==");
