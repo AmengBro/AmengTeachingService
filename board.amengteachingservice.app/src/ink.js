@@ -2833,6 +2833,8 @@ let bbResize = null;
 let bbSelected = null;
 /** 进入黑板前的穿透态，退出时还原。 */
 let bbPrevThrough = true;
+/** --snapshot 启动：退出黑板时程序一并退出（一次性截图批注模式）。 */
+let snapshotLaunch = false;
 
 // ── 黑板分页（12-18，A萌菌「翻页 = 黑板多页」）──────────────────
 // 每页独立保存：笔迹 / 撤销重做 / 清屏栈 / 贴图 / 视口（pan+scale）。
@@ -3534,6 +3536,12 @@ async function exitBlackboard() {
   invoke("js_log", {
     msg: `[ink] 退出黑板模式（图片与笔迹已清空，穿透还原 bbPrevThrough=${restoredThrough}, throughOn=${throughOn}）`,
   }).catch(() => {});
+  // --snapshot 模式：一次性截图批注，退出黑板后连程序（dock / 托盘）一起关掉。
+  // 留 80ms 让上面的还原广播与日志先落地。
+  if (snapshotLaunch) {
+    invoke("js_log", { msg: "[启动] --snapshot：已退出黑板，程序一并退出" }).catch(() => {});
+    setTimeout(() => invoke("quit_app").catch(() => {}), 80);
+  }
 }
 
 /**
@@ -4071,6 +4079,7 @@ window.addEventListener("resize", () => {
 invoke("get_launch_flags")
   .then(async (flags) => {
     if (!flags || !flags.snapshot) return;
+    snapshotLaunch = true;
     invoke("js_log", { msg: "[启动] --snapshot：350ms 后抓屏并进入黑板" }).catch(() => {});
     await new Promise((r) => setTimeout(r, 350));
     try {

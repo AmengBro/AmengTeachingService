@@ -93,6 +93,10 @@ t("D5 监听器存在：screenshot-insert ⇒ enterBlackboard + addBbImage",
 t("D6 抓屏失败有兜底 toast，不静默", /--snapshot 抓屏失败[\s\S]{0,80}?showToast/.test(ink));
 t("D7 进黑板前点亮 canvas（启动 ink-visible=false 会让笔迹层透明）",
   /flags\.snapshot[\s\S]{0,600}?canvas\.style\.opacity = "1"/.test(ink));
+t("D8 --snapshot 记为一次性模式，退出黑板后一并 quit_app",
+  /let snapshotLaunch = false;/.test(ink)
+  && /if \(!flags \|\| !flags\.snapshot\) return;[\s\S]{0,80}?snapshotLaunch = true;/.test(ink)
+  && /async function exitBlackboard\(\)[\s\S]{0,3200}?if \(snapshotLaunch\)[\s\S]{0,160}?setTimeout\(\(\) => invoke\("quit_app"\)/.test(ink));
 
 console.log("== E. 语法 ==");
 for (const f of ["src/dock.js", "src/ink.js"]) {
